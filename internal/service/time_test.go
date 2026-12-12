@@ -247,6 +247,67 @@ func TestStopEndsAnOperation(t *testing.T) {
 	}
 }
 
+// A stop is seen while every connection slot is busy: Serve is then
+// waiting for a slot, not in Accept. The operation that holds the one slot
+// is ended when the stop's wait is over, long before its own limit, with
+// no rollback, one entry and no response.
+func TestStopWithEverySlotBusy(t *testing.T) {
+	t.Parallel()
+	host := newFake(t)
+	host.gate["CreateNAT"] = make(chan struct{})
+	limits := testLimits()
+	limits.Connections, limits.Stop, limits.Ensure = 1, short, time.Minute
+	s, sink := newTestServer(host, limits)
+	l := newMemListener()
+	ctx, stop := context.WithCancel(context.Background())
+	served := make(chan error, 1)
+	go func() { served <- s.Serve(ctx, l, "test") }()
+
+	client := l.dial()
+	defer func() { _ = client.Close() }()
+	if _, err := client.Write([]byte(ensureLine(buildA, "") + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	if call := <-host.entered; call != "CreateNAT" {
+		t.Fatalf("the operation waits in %s", call)
+	}
+	// Serve has asked for the next slot once a second connection waits
+	// to be accepted beside the first.
+	accepted := make(chan struct{})
+	go func() {
+		waiting, server := net.Pipe()
+		defer func() { _, _ = waiting.Close(), server.Close() }()
+		select {
+		case l.conns <- server:
+			close(accepted)
+		case <-l.closed:
+		}
+	}()
+	select {
+	case <-accepted:
+		t.Fatal("a second connection was accepted beside the first")
+	case <-time.After(short):
+	}
+	stop()
+	select {
+	case err := <-served:
+		if err != nil {
+			t.Errorf("Serve returned %v", err)
+		}
+	case <-time.After(10 * time.Second): // far under the operation's minute
+		t.Fatal("Serve did not return at the stop while every slot was busy")
+	}
+	if got, _ := bufio.NewReader(client).ReadString('\n'); got != "" {
+		t.Errorf("the client got the response %q", got)
+	}
+	if host.called("Remove") != 0 {
+		t.Errorf("a rollback ran: %v", host.calls)
+	}
+	if len(sink.with(EventEnded)) != 1 || len(sink.with(EventOperation)) != 0 {
+		t.Errorf("the log has %v", sink.entries)
+	}
+}
+
 // A stop waits for a request in progress that ends in time, and it is
 // answered.
 func TestStopWaitsForARequest(t *testing.T) {

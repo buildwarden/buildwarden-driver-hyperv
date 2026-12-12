@@ -87,15 +87,22 @@ func (s *Server) Serve(ctx context.Context, l net.Listener, pipe string) error {
 	stopTick := s.tick(serving)
 	slots := make(chan struct{}, s.limits.Connections)
 	var acceptErr error
+accepting:
 	for {
-		slots <- struct{}{}
+		// The wait for a free slot ends at the stop too: with every slot
+		// busy Serve is here, not in Accept.
+		select {
+		case slots <- struct{}{}:
+		case <-serving.Done():
+			break accepting
+		}
 		conn, err := l.Accept()
 		if err != nil {
 			if ctx.Err() == nil {
 				acceptErr = fmt.Errorf("accept on %s: %w", pipe, err)
 				s.journal.sink.Error(EventListenFailed, LogText(acceptErr.Error()))
 			}
-			break
+			break accepting
 		}
 		s.conns.Add(1)
 		go func() {
