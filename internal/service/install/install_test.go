@@ -22,18 +22,23 @@ type fakeSystem struct {
 	paths       map[string]bool   // what exists
 	extra       bool              // the directory holds another file
 	exposure    map[string]string // path -> what is wrong with it
-	source      bool              // the event source is registered
-	copySum     string
-	running     bool
-	awaitErr    error
-	startErr    error
-	stopHangs   bool
-	removeErr   map[string]error
-	calls       []string
+	// later is what is wrong with a path once the copy is there.
+	later map[string]string
+	// checks is each path read back, in order, and where the copy came.
+	checks    []string
+	source    bool // the event source is registered
+	copySum   string
+	running   bool
+	awaitErr  error
+	startErr  error
+	stopHangs bool
+	removeErr map[string]error
+	calls     []string
 }
 
 func newSystem() *fakeSystem {
 	return &fakeSystem{paths: map[string]bool{}, exposure: map[string]string{},
+		later:   map[string]string{},
 		copySum: "abc123", removeErr: map[string]error{}}
 }
 
@@ -65,11 +70,18 @@ func (s *fakeSystem) MakeDir(dir string) (bool, error) {
 
 func (s *fakeSystem) CopySelf(path string) (string, string, error) {
 	s.did("CopySelf")
+	s.checks = append(s.checks, "copy")
 	s.paths[path] = true
+	for path, wrong := range s.later {
+		s.exposure[path] = wrong
+	}
 	return "abc123", s.copySum, nil
 }
 
-func (s *fakeSystem) Exposure(path string) (string, error) { return s.exposure[path], nil }
+func (s *fakeSystem) Exposure(path string) (string, error) {
+	s.checks = append(s.checks, path)
+	return s.exposure[path], nil
+}
 
 func (s *fakeSystem) RemoveFile(path string) error {
 	s.did("RemoveFile")
@@ -143,6 +155,11 @@ func TestInstall(t *testing.T) {
 	if sys.image != `"`+file+`" run` {
 		t.Errorf("registered %s", sys.image)
 	}
+	// The directory is read back before anything is written into it, and
+	// the directory and the copy once the copy is there.
+	if got := strings.Join(sys.checks, " "); got != dir+" copy "+dir+" "+file {
+		t.Errorf("read back: %s", got)
+	}
 }
 
 func TestInstallRefusals(t *testing.T) {
@@ -166,9 +183,23 @@ func TestInstallRefusals(t *testing.T) {
 		{"the copy differs", func(s *fakeSystem) { s.copySum = "other" },
 			"the copy does not match the running file", "run install again",
 			"MakeDir CopySelf RemoveFile RemoveDir", false, false},
+		// Nothing is written into a directory that is refused, and a file
+		// already there is not install's copy: it is left.
 		{"the directory is writable", func(s *fakeSystem) {
-			s.paths[dir], s.extra = true, true
+			s.paths[dir], s.paths[file] = true, true
 			s.exposure[dir] = `can be written by BUILTIN\Users`
+		}, dir + ` can be written by BUILTIN\Users`, writableFix, "", true, true},
+		{"the directory is a link", func(s *fakeSystem) {
+			s.paths[dir], s.extra = true, true
+			s.exposure[dir] = "is a link"
+		}, dir + " is a link", writableFix, "", true, false},
+		{"the directory it made is writable", func(s *fakeSystem) {
+			s.exposure[dir] = `can be written by BUILTIN\Users`
+		}, dir + ` can be written by BUILTIN\Users`, writableFix, "MakeDir RemoveDir",
+			false, false},
+		{"the directory is writable once the copy is there", func(s *fakeSystem) {
+			s.paths[dir], s.extra = true, true
+			s.later[dir] = `can be written by BUILTIN\Users`
 		}, dir + ` can be written by BUILTIN\Users`, writableFix,
 			"CopySelf RemoveFile", true, false},
 		{"the copy is a link", func(s *fakeSystem) { s.exposure[file] = "is a link" },

@@ -127,36 +127,69 @@ func sum(data []byte) string {
 	return hex.EncodeToString(digest[:])
 }
 
-// CopySelf implements System. The running image is read through a handle
-// that shares reading only, so no writer can change it meanwhile.
+// openFile opens path itself, never what a link at path points to, sharing
+// reading only.
+func openFile(path string, access, disposition uint32) (*os.File, error) {
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return nil, err
+	}
+	handle, err := windows.CreateFile(name, access, windows.FILE_SHARE_READ, nil,
+		disposition, windows.FILE_ATTRIBUTE_NORMAL|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return nil, &fs.PathError{Op: "open", Path: path, Err: err}
+	}
+	return os.NewFile(uintptr(handle), path), nil
+}
+
+// readFile reads path through a handle that shares reading only, so no
+// writer can change it meanwhile.
+func readFile(path string) ([]byte, error) {
+	file, err := openFile(path, windows.GENERIC_READ, windows.OPEN_EXISTING)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = file.Close() }()
+	return io.ReadAll(file)
+}
+
+// CopySelf implements System.
 func (Windows) CopySelf(path string) (string, string, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return "", "", err
 	}
-	name, err := windows.UTF16PtrFromString(exe)
+	data, err := readFile(exe)
 	if err != nil {
 		return "", "", err
 	}
-	handle, err := windows.CreateFile(name, windows.GENERIC_READ, windows.FILE_SHARE_READ,
-		nil, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
-	if err != nil {
-		return "", "", fmt.Errorf("open %s: %w", exe, err)
-	}
-	source := os.NewFile(uintptr(handle), exe)
-	defer func() { _ = source.Close() }()
-	data, err := io.ReadAll(source)
-	if err != nil {
-		return "", "", fmt.Errorf("read %s: %w", exe, err)
-	}
-	if err := os.WriteFile(path, data, 0o755); err != nil {
+	if err := writeNew(path, data); err != nil {
 		return "", "", err
 	}
-	back, err := os.ReadFile(path)
+	back, err := readFile(path)
 	if err != nil {
 		return "", "", err
 	}
 	return sum(data), sum(back), nil
+}
+
+// writeNew removes what is at path, a link itself and not what it points
+// to, and writes data to a file it creates there: the creation fails when
+// anything is at path again, so nothing that was already there, and
+// nothing a link there names, is written to.
+func writeNew(path string, data []byte) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	file, err := openFile(path, windows.GENERIC_WRITE, windows.CREATE_NEW)
+	if err != nil {
+		return err
+	}
+	if _, err := file.Write(data); err != nil {
+		_ = file.Close()
+		return err
+	}
+	return file.Close()
 }
 
 // trusted reports whether sid is LocalSystem, the built-in Administrators

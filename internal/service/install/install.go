@@ -78,7 +78,9 @@ type System interface {
 	MakeDir(dir string) (created bool, err error)
 	// CopySelf copies the running image, read through a handle that
 	// denies writers, to path, and returns the SHA-256 of what it read and
-	// of the copy read back.
+	// of the copy read back. It removes what is at path and creates the
+	// copy as a new file: it writes through no link and into no file that
+	// was already there.
 	CopySelf(path string) (source, copied string, err error)
 	// Exposure reads back path's owner and DACL and returns what is wrong
 	// with it, "" when only LocalSystem, Administrators and
@@ -117,7 +119,8 @@ func fail(fix, format string, args ...any) error {
 }
 
 // Install copies the running image under Program Files, checks the
-// directory and the copy by reading them back, registers the copy and
+// directory before it writes there and the directory and the copy by
+// reading them back, registers the copy and
 // starts it, stopping at the first failure. It reports success only when
 // the service runs, serves its pipe and answers a ping.
 func Install(sys System, out io.Writer) error {
@@ -176,9 +179,10 @@ func paths(sys System) (dir, file string, err error) {
 	return dir, sys.Join(dir, FileName), nil
 }
 
-// place copies the running image into its directory and checks both by
-// reading them back. On a refusal it removes its copy, and the directory
-// if it created it, and changes no ACL.
+// place copies the running image into its directory. It reads the
+// directory back before it writes anything into it, and the directory and
+// the copy once the copy is there. On a refusal it removes its copy, when
+// it made one, and the directory if it created it, and changes no ACL.
 func place(sys System) (file, digest string, err error) {
 	dir, file, err := paths(sys)
 	if err != nil {
@@ -188,17 +192,33 @@ func place(sys System) (file, digest string, err error) {
 	if err != nil {
 		return "", "", fail("", "create %s: %v", dir, err)
 	}
-	digest, err = copyAndCheck(sys, dir, file)
-	if err != nil {
-		_ = sys.RemoveFile(file)
-		if created {
-			_, _ = sys.RemoveDirIfEmpty(dir)
+	if err = closed(sys, dir); err == nil {
+		if digest, err = copyAndCheck(sys, dir, file); err == nil {
+			return file, digest, nil
 		}
-		return "", "", err
+		_ = sys.RemoveFile(file)
 	}
-	return file, digest, nil
+	if created {
+		_, _ = sys.RemoveDirIfEmpty(dir)
+	}
+	return "", "", err
 }
 
+// closed refuses a path that someone other than LocalSystem,
+// Administrators and TrustedInstaller can change, or that is a link.
+func closed(sys System, path string) error {
+	exposure, err := sys.Exposure(path)
+	if err != nil {
+		return fail("", "read the owner and access of %s: %v", path, err)
+	}
+	if exposure != "" {
+		return fail(writableFix, "%s %s", path, exposure)
+	}
+	return nil
+}
+
+// copyAndCheck writes the copy into dir, which closed has passed, and
+// reads the directory and the copy back.
 func copyAndCheck(sys System, dir, file string) (string, error) {
 	source, copied, err := sys.CopySelf(file)
 	if err != nil {
@@ -208,12 +228,8 @@ func copyAndCheck(sys System, dir, file string) (string, error) {
 		return "", fail("run install again", "the copy does not match the running file")
 	}
 	for _, path := range []string{dir, file} {
-		exposure, err := sys.Exposure(path)
-		if err != nil {
-			return "", fail("", "read the owner and access of %s: %v", path, err)
-		}
-		if exposure != "" {
-			return "", fail(writableFix, "%s %s", path, exposure)
+		if err := closed(sys, path); err != nil {
+			return "", err
 		}
 	}
 	return copied, nil
