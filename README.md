@@ -1,20 +1,40 @@
 # buildwarden-driver-hyperv
 
-The BuildWarden hyperv driver: one driver, as its own binary that speaks the driver contract (seam 9), built on the kit.
+The BuildWarden Hyper-V driver's repository. It is one component of
+BuildWarden's componentization program, which splits the project into
+components that meet only at written seams.
 
-This repository is one component of BuildWarden's componentization program,
-which splits the project into components that meet only at written seams. The
-umbrella design says where the program ends, which component holds what, and
-the order of the phases:
+What it holds now:
 
-- [Componentization](https://github.com/buildwarden/buildwarden/blob/main/docs/design/componentization.md)
-- [Program north star](https://github.com/buildwarden/buildwarden/blob/main/docs/design/program-north-star.md)
-- The seam specifications and their conformance suites:
-  [`buildwarden/buildwarden-specs`](https://github.com/buildwarden/buildwarden-specs)
+- **The Hyper-V network service**, `warden-hyperv-service.exe`: a small
+  Windows service that makes and removes a build's network for members of
+  the Hyper-V Administrators group, so that builds need no elevation. It is
+  its own binary, released on its own version line under the tag prefix
+  `service/v*`.
+  - What it is for, install and uninstall, what it leaves on a host:
+    [`docs/service.md`](docs/service.md).
+  - Its interface, protocol 3:
+    [`specs/hyperv-service/v3.md`](specs/hyperv-service/v3.md).
 
-The repository is empty until its phase of the program starts. Work lands on
-the program trunk, `program/componentization`, by merged pull requests only, and
-reaches `main` in the program's landing merge.
+The driver itself, as a binary that speaks the driver contract, arrives
+with its own phase of the program. Until then the Hyper-V driver linked
+into `warden.exe`, in
+[buildwarden/buildwarden](https://github.com/buildwarden/buildwarden), is
+the one in use, with its own older helper service; the two services can be
+installed side by side.
+
+## Building
+
+Go, at the version `go.mod` names. From any system:
+
+```
+make build   # dist/warden-hyperv-service.exe, windows/amd64, without cgo
+make test    # go test ./...
+make lint    # gofmt, go vet, golangci-lint; once more with GOOS=windows
+```
+
+Work lands on the program trunk, `program/componentization`, by merged pull
+requests only, and reaches `main` in the program's landing merge.
 
 ## License
 
