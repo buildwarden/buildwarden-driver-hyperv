@@ -69,16 +69,22 @@ func NewServer(host Host, version string, sink Sink, limits Limits) *Server {
 
 // Serve accepts connections from l until ctx ends, which is the service's
 // stop: it then accepts no more, waits up to the stop limit for the
-// requests in progress, and ends what still runs. pipe names the listener
-// in the log.
+// requests in progress, and ends what still runs. When Accept fails while
+// the service runs, Serve ends the same way and returns that error, so
+// that the service stops and is not left running with no listener. pipe
+// names the listener in the log.
 func (s *Server) Serve(ctx context.Context, l net.Listener, pipe string) error {
 	s.journal.info(EventStarted, fmt.Sprintf(
 		"started: version %s, protocol %d, pipe %s", s.version, protocol.Version, pipe))
+	// serving ends at the stop or when the accept loop ends, whichever is
+	// first: it closes the listener and ends the tick.
+	serving, done := context.WithCancel(ctx)
+	defer done()
 	go func() {
-		<-ctx.Done()
+		<-serving.Done()
 		_ = l.Close() // unblocks Accept
 	}()
-	stopTick := s.tick(ctx)
+	stopTick := s.tick(serving)
 	slots := make(chan struct{}, s.limits.Connections)
 	var acceptErr error
 	for {
@@ -98,6 +104,7 @@ func (s *Server) Serve(ctx context.Context, l net.Listener, pipe string) error {
 			s.ServeConn(conn)
 		}()
 	}
+	done()
 	s.finish()
 	<-stopTick
 	s.journal.roll(true)

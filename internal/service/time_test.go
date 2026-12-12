@@ -15,7 +15,9 @@ import (
 const short = 60 * time.Millisecond
 
 // An operation whose host command is still running at its limit answers
-// timeout, its rollback is bounded, and the lock is then free.
+// timeout, its rollback is bounded, and the lock is then free. The
+// rollback's time ends while it removes the service's switch: the message
+// names that switch and the build switch, which the rollback did not reach.
 func TestOperationTimesOut(t *testing.T) {
 	t.Parallel()
 	host := newFake(t)
@@ -23,21 +25,54 @@ func TestOperationTimesOut(t *testing.T) {
 	host.gate["RemoveSwitch"] = make(chan struct{}) // the rollback blocks too
 	limits := testLimits()
 	limits.Ensure, limits.Rollback = short, short
-	s, _ := newTestServer(host, limits)
+	s, sink := newTestServer(host, limits)
 
 	resp := ask(t, s, ensureLine(buildA, ""))
 	if code(resp) != protocol.CodeTimeout || resp.Error.Fix != timeoutFix {
 		t.Fatalf("got %+v", resp.Error)
 	}
 	want := "create the NAT buildwarden-hyperv-service-nat did not finish in 0.06 s; " +
-		"the host's state is not known; still on the host: "
-	if !strings.HasPrefix(resp.Error.Message, want) {
+		"the host's state is not known; still on the host: " +
+		"the switch buildwarden-hyperv-service-nat, the switch warden-" + buildA
+	if resp.Error.Message != want {
 		t.Errorf("the message is %q", resp.Error.Message)
+	}
+	if got := sink.with(EventOperation); len(got) != 1 || !strings.Contains(got[0],
+		"the switch buildwarden-hyperv-service-nat, the switch warden-"+buildA) {
+		t.Errorf("the log has %v", sink.entries)
 	}
 	select {
 	case s.lock <- struct{}{}:
 	default:
 		t.Error("the lock is still held after the response")
+	}
+}
+
+// A rollback whose time ends at its first removal names everything the
+// request created, each with the command that removes it.
+func TestRollbackOutOfTimeNamesEverything(t *testing.T) {
+	t.Parallel()
+	host := newFake(t)
+	host.fail["HostAddresses"] = errors.New("the read failed") // after every creation
+	host.gate["RemoveNAT"] = make(chan struct{})
+	limits := testLimits()
+	limits.Rollback = short
+	s, _ := newTestServer(host, limits)
+
+	resp := ask(t, s, ensureLine(buildA, ""))
+	const nat = "buildwarden-hyperv-service-nat"
+	want := "read the host addresses of " + nat + ": the read failed; still on the host: " +
+		"the NAT " + nat + ", the switch " + nat + ", the switch warden-" + buildA
+	if code(resp) != protocol.CodeHostFailed || resp.Error.Message != want {
+		t.Errorf("got %+v", resp.Error)
+	}
+	fix := "remove what remains: " + removeNAT + "; " + removeSwitch + "; " +
+		teardownByHand + buildA
+	if resp.Error.Fix != fix {
+		t.Errorf("the fix is %q", resp.Error.Fix)
+	}
+	if host.called("RemoveSwitch") != 0 {
+		t.Errorf("a removal was started after the rollback's time: %v", host.calls)
 	}
 }
 
@@ -275,5 +310,42 @@ func TestConnectionsAreBounded(t *testing.T) {
 	stop()
 	if err := <-served; err != nil {
 		t.Errorf("Serve returned %v", err)
+	}
+}
+
+// failListener is a listener whose Accept fails.
+type failListener struct{ closed chan struct{} }
+
+func (l failListener) Accept() (net.Conn, error) {
+	return nil, errors.New("no further instance of the pipe")
+}
+func (l failListener) Close() error   { close(l.closed); return nil }
+func (l failListener) Addr() net.Addr { return nil }
+
+// When Accept fails while the service runs, Serve logs the failure, closes
+// the listener and returns the error with no stop asked: the service then
+// stops instead of running with no listener.
+func TestServeReturnsWhenAcceptFails(t *testing.T) {
+	t.Parallel()
+	s, sink := newTestServer(newFake(t), testLimits())
+	l := failListener{closed: make(chan struct{})}
+	served := make(chan error, 1)
+	go func() { served <- s.Serve(context.Background(), l, "test") }()
+	select {
+	case err := <-served:
+		const want = "accept on test: no further instance of the pipe"
+		if err == nil || err.Error() != want {
+			t.Errorf("Serve returned %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Serve did not return after Accept failed")
+	}
+	select {
+	case <-l.closed:
+	case <-time.After(10 * time.Second):
+		t.Error("the listener was not closed")
+	}
+	if len(sink.with(EventListenFailed)) != 1 || len(sink.with(EventStopped)) != 1 {
+		t.Errorf("the log has %v", sink.entries)
 	}
 }

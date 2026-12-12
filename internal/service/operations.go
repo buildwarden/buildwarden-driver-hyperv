@@ -363,7 +363,9 @@ func (r *run) readBack(
 // the host after each removal. remains names what is still there, with the
 // command that removes each: a thing the request created and could not
 // remove, and a thing it began whose creating call failed, which it does
-// not touch. stopped reports that the service's stop ended the rollback.
+// not touch. When the rollback's time ends part-way, everything not yet
+// read as gone is named, the things it did not reach included. stopped
+// reports that the service's stop ended the rollback.
 func (r *run) rollback(
 	ctx context.Context, c *created, buildID string,
 ) (remains, fixes []string, stopped bool) {
@@ -373,29 +375,34 @@ func (r *run) rollback(
 		r.rec.notRemoved = append(r.rec.notRemoved, what)
 	}
 	const nat = protocol.ServiceNAT
-	if c.natBegun {
-		if c.natCreated {
-			_ = r.host.RemoveNAT(ctx, nat) // the read below is what is believed
-		}
-		nats, err := r.host.NATs(ctx)
-		if _, there := hasNAT(nats, nat); err != nil || there {
-			left("the NAT "+nat, removeNAT)
-		} else if c.natCreated {
-			r.rec.removed = append(r.rec.removed, "the NAT "+nat)
-		}
+	if c.natBegun && (ctx.Err() != nil || r.unmakeNAT(ctx, c.natCreated)) {
+		left("the NAT "+nat, removeNAT)
 	}
-	if c.natSwitchBegun && ctx.Err() == nil {
-		if r.unmake(ctx, nat, c.natSwitchID) {
-			left("the switch "+nat, removeSwitch)
-		}
+	if c.natSwitchBegun && (ctx.Err() != nil || r.unmake(ctx, nat, c.natSwitchID)) {
+		left("the switch "+nat, removeSwitch)
 	}
-	if c.buildBegun && ctx.Err() == nil {
-		name := protocol.BuildSwitch(buildID)
-		if r.unmake(ctx, name, c.buildID) {
-			left("the switch "+name, teardownByHand+buildID)
-		}
+	if name := protocol.BuildSwitch(buildID); c.buildBegun &&
+		(ctx.Err() != nil || r.unmake(ctx, name, c.buildID)) {
+		left("the switch "+name, teardownByHand+buildID)
 	}
 	return remains, fixes, errors.Is(ctx.Err(), context.Canceled)
+}
+
+// unmakeNAT removes the service's NAT when this request created it, and
+// reports whether the host still has a NAT of that name.
+func (r *run) unmakeNAT(ctx context.Context, made bool) (remains bool) {
+	const nat = protocol.ServiceNAT
+	if made {
+		_ = r.host.RemoveNAT(ctx, nat) // the read below is what is believed
+	}
+	nats, err := r.host.NATs(ctx)
+	if _, there := hasNAT(nats, nat); err != nil || there {
+		return true
+	}
+	if made {
+		r.rec.removed = append(r.rec.removed, "the NAT "+nat)
+	}
+	return false
 }
 
 // unmake removes the switch this request created, by its Id, and reports
