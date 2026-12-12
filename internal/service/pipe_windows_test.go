@@ -38,14 +38,28 @@ func self(pipe string) client.Target {
 	}}
 }
 
+// testListen listens on pipe with the service's descriptor and one entry
+// more, full control for the user the test runs as: the service's
+// descriptor lets LocalSystem alone create the instances a listener
+// accepts on, and a test is not LocalSystem.
+func testListen(t *testing.T, pipe string) net.Listener {
+	t.Helper()
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := listen(pipe, PipeSDDL+"(A;;GA;;;"+user.User.Sid.String()+")")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return l
+}
+
 // serveOn runs a server on a pipe of the test's own.
 func serveOn(t *testing.T) (client.Target, *fakeHost) {
 	t.Helper()
 	pipe := testPipe()
-	l, err := Listen(pipe)
-	if err != nil {
-		t.Fatal(err)
-	}
+	l := testListen(t, pipe)
 	host := newFake(t)
 	s, _ := newTestServer(host, testLimits())
 	ctx, stop := context.WithCancel(context.Background())
@@ -53,7 +67,9 @@ func serveOn(t *testing.T) (client.Target, *fakeHost) {
 	go func() { served <- s.Serve(ctx, l, pipe) }()
 	t.Cleanup(func() {
 		stop()
-		<-served //nolint:errcheck // the test is over
+		if err := <-served; err != nil {
+			t.Errorf("the server ended with: %v", err)
+		}
 	})
 	return self(pipe), host
 }
@@ -174,7 +190,12 @@ func TestPipeDescriptor(t *testing.T) {
 		masks[sid.String()] = uint32(ace.Mask)
 	}
 	const system, admins, hyperv = "S-1-5-18", "S-1-5-32-544", "S-1-5-32-578"
-	if len(masks) != 3 || dacl.AceCount != 3 {
+	// The fourth entry is testListen's, for the test's own user.
+	self, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := masks[self.User.Sid.String()]; !ok || len(masks) != 4 || dacl.AceCount != 4 {
 		t.Fatalf("the DACL holds %v", masks)
 	}
 	const allAccess = 0x001F01FF
@@ -214,10 +235,7 @@ var impersonateNamedPipeClient = windows.NewLazySystemDLL("advapi32.dll").
 func TestClientImpersonationIsAnonymous(t *testing.T) {
 	t.Parallel()
 	pipe := testPipe()
-	l, err := Listen(pipe)
-	if err != nil {
-		t.Fatal(err)
-	}
+	l := testListen(t, pipe)
 	defer func() { _ = l.Close() }()
 	result := make(chan error, 1)
 	go func() {

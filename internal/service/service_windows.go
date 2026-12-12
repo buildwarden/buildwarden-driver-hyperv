@@ -30,7 +30,14 @@ var ErrPipeHeld = errors.New("the pipe name is held by another process")
 // only, with PipeSDDL. When the name already has an instance the service
 // does not share it: that is ErrPipeHeld.
 func Listen(path string) (net.Listener, error) {
-	l, err := winio.ListenPipe(path, &winio.PipeConfig{SecurityDescriptor: PipeSDDL})
+	return listen(path, PipeSDDL)
+}
+
+// listen is Listen with the descriptor given: a test that does not run as
+// LocalSystem adds an entry for itself, since the service's descriptor lets
+// LocalSystem alone create the pipe's further instances.
+func listen(path, sddl string) (net.Listener, error) {
+	l, err := winio.ListenPipe(path, &winio.PipeConfig{SecurityDescriptor: sddl})
 	switch {
 	case err == nil:
 		return l, nil
