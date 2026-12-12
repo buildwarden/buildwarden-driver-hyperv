@@ -5,6 +5,7 @@ package install
 import (
 	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -180,7 +181,7 @@ func TestOpenFileCreatesNoFileThroughALink(t *testing.T) {
 		if err := os.Symlink(to, path); err != nil {
 			t.Fatal(err)
 		}
-		file, err := openFile(path, windows.GENERIC_WRITE, windows.CREATE_NEW)
+		file, err := openFile(path, windows.GENERIC_WRITE, windows.CREATE_NEW, noLink)
 		if err == nil {
 			_ = file.Close()
 			t.Errorf("a file was created through the %s", name)
@@ -192,4 +193,60 @@ func TestOpenFileCreatesNoFileThroughALink(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(base, "missing")); err == nil {
 		t.Error("a file was created where the dangling link pointed")
 	}
+}
+
+// copyThroughLinkEnv names, for the test binary started again by
+// TestCopySelfStartedThroughALink, the path it copies itself to.
+const copyThroughLinkEnv = "BWHVS_TEST_COPY_SELF_TO"
+
+// install started through a link to the service's file copies the file's
+// bytes, not the link's: the image is read where the link leads. The test
+// binary is started again through a link to itself and copies itself.
+func TestCopySelfStartedThroughALink(t *testing.T) {
+	if to := os.Getenv(copyThroughLinkEnv); to != "" {
+		source, copied, err := Windows{}.CopySelf(to)
+		if err != nil || source != copied {
+			t.Fatalf("CopySelf: %q %q %v", source, copied, err)
+		}
+		return
+	}
+	t.Parallel()
+	needElevation(t)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	image, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := t.TempDir()
+	link := filepath.Join(base, "link.exe")
+	if err := os.Symlink(exe, link); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("the image read through a link", func(t *testing.T) {
+		path := filepath.Join(base, "read.exe")
+		source, copied, err := copyImage(link, path)
+		if err != nil || source != copied || source != sum(image) {
+			t.Fatalf("copyImage: %q %q, the image is %q: %v", source, copied, sum(image), err)
+		}
+	})
+	t.Run("the process started through a link", func(t *testing.T) {
+		path := filepath.Join(base, "started.exe")
+		again := exec.Command(link, "-test.run=^TestCopySelfStartedThroughALink$")
+		again.Env = append(os.Environ(), copyThroughLinkEnv+"="+path)
+		if out, err := again.CombinedOutput(); err != nil {
+			t.Fatalf("the copy started through the link: %v\n%s", err, out)
+		}
+		got, err := os.ReadFile(path)
+		if err != nil || !bytes.Equal(got, image) {
+			t.Fatalf("the copy has %d bytes, the image %d: %v", len(got), len(image), err)
+		}
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() {
+			t.Errorf("the copy is not a file of its own: %v %v", info, err)
+		}
+	})
 }

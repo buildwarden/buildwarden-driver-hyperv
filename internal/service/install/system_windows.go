@@ -127,15 +127,19 @@ func sum(data []byte) string {
 	return hex.EncodeToString(digest[:])
 }
 
-// openFile opens path itself, never what a link at path points to, sharing
-// reading only.
-func openFile(path string, access, disposition uint32) (*os.File, error) {
+// noLink opens what is at a path itself, never what a link there points
+// to.
+const noLink = windows.FILE_FLAG_OPEN_REPARSE_POINT
+
+// openFile opens path sharing reading only, with flags: noLink, or 0 to
+// open what a link at path points to.
+func openFile(path string, access, disposition, flags uint32) (*os.File, error) {
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return nil, err
 	}
 	handle, err := windows.CreateFile(name, access, windows.FILE_SHARE_READ, nil,
-		disposition, windows.FILE_ATTRIBUTE_NORMAL|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+		disposition, windows.FILE_ATTRIBUTE_NORMAL|flags, 0)
 	if err != nil {
 		return nil, &fs.PathError{Op: "open", Path: path, Err: err}
 	}
@@ -144,8 +148,8 @@ func openFile(path string, access, disposition uint32) (*os.File, error) {
 
 // readFile reads path through a handle that shares reading only, so no
 // writer can change it meanwhile.
-func readFile(path string) ([]byte, error) {
-	file, err := openFile(path, windows.GENERIC_READ, windows.OPEN_EXISTING)
+func readFile(path string, flags uint32) ([]byte, error) {
+	file, err := openFile(path, windows.GENERIC_READ, windows.OPEN_EXISTING, flags)
 	if err != nil {
 		return nil, err
 	}
@@ -159,14 +163,22 @@ func (Windows) CopySelf(path string) (string, string, error) {
 	if err != nil {
 		return "", "", err
 	}
-	data, err := readFile(exe)
+	return copyImage(exe, path)
+}
+
+// copyImage copies the image at exe to path. The image is read where exe
+// leads: the service may have been started through a link to its file,
+// and the link itself holds no bytes. The copy is created and read back
+// through no link.
+func copyImage(exe, path string) (source, copied string, err error) {
+	data, err := readFile(exe, 0)
 	if err != nil {
 		return "", "", err
 	}
 	if err := writeNew(path, data); err != nil {
 		return "", "", err
 	}
-	back, err := readFile(path)
+	back, err := readFile(path, noLink)
 	if err != nil {
 		return "", "", err
 	}
@@ -181,7 +193,7 @@ func writeNew(path string, data []byte) error {
 	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	file, err := openFile(path, windows.GENERIC_WRITE, windows.CREATE_NEW)
+	file, err := openFile(path, windows.GENERIC_WRITE, windows.CREATE_NEW, noLink)
 	if err != nil {
 		return err
 	}
