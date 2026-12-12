@@ -31,20 +31,27 @@ Installed BuildWardenHyperVService (LocalSystem, automatic start).
 What `install` does, in order, stopping at the first failure:
 
 1. It refuses when the service is already registered.
-2. It copies itself to `BuildWarden\warden-hyperv-service.exe` under the
-   Program Files directory, which it asks of Windows. A file already there,
-   with no service registered, is replaced. The copy's SHA-256 must equal
-   the running file's, and is printed, so you can compare it with a
-   release's `.sha256`.
-3. It reads back the owner and the access list of that directory and of the
-   copy. Unless only LocalSystem, Administrators and TrustedInstaller can
-   write, delete or change them, and neither is a link, it removes its copy
-   (and the directory, if it created it), changes no access list and
+2. Its directory is `BuildWarden` under the Program Files directory, which
+   it asks of Windows, and it creates it when it is absent. Before it
+   writes anything there it reads back the directory's owner and access
+   list. Unless only LocalSystem, Administrators and TrustedInstaller can
+   write, delete or change the directory, and it is not a link, it refuses,
+   saying what it read, with nothing written: a file already there is left
+   as it is, and a directory it created is removed.
+3. It copies itself to `warden-hyperv-service.exe` there, as a new file:
+   whatever is at that path, with no service registered, is removed first,
+   and a link there is removed and never written through. The copy's
+   SHA-256 must equal the running file's, and is printed, so you can
+   compare it with a release's `.sha256`.
+4. It reads back the owner and the access list of the directory again and
+   of the copy. Unless only LocalSystem, Administrators and TrustedInstaller
+   can write, delete or change them, and neither is a link, it removes its
+   copy (and the directory, if it created it), changes no access list and
    refuses, saying what it read.
-4. It registers the event log source and the service
+5. It registers the event log source and the service
    `BuildWardenHyperVService` ("BuildWarden Hyper-V network service",
    LocalSystem, automatic start, no recovery action) and starts it.
-5. It reports success only when, within 30 seconds, the service is Running,
+6. It reports success only when, within 30 seconds, the service is Running,
    the pipe is served by the service's own process, and a ping answers at
    protocol 3.
 
@@ -158,6 +165,10 @@ The service makes it again when a build next needs it.
 | `version` | prints `warden-hyperv-service <version> (protocol 3)`; a source build says `dev` |
 | `--help` | prints the usage |
 
+Anything else, `help`, `-h` and a flag written as `--build-id=<id>`
+included, prints the usage on standard error and exits 2: a flag's value is
+the argument after it.
+
 Each command prints its result on standard output. An error is `ERROR:
 <message>` and, when there is one, `To fix: <fix>`, on standard error.
 Exit codes: 0 done, 1 failed, 2 a usage error.
@@ -198,7 +209,7 @@ Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='BuildWarden
 |---|---|
 | 1 | started: the version, the protocol and the pipe |
 | 2 | stopped |
-| 3 | it could not listen, with why; for example the pipe name is held by another process |
+| 3 | it could not listen, or could no longer accept connections, with why; for example the pipe name is held by another process. The service then stops |
 | 10 | one `ensure_network` or `teardown_network`: the build ID, how it ended, what it made, found, removed and did not remove, and the time it took |
 | 11 | how many operations of the last minute were not logged, past 60 a minute |
 | 12 | the refused requests of the last minute, counted by error code, with none of their text |

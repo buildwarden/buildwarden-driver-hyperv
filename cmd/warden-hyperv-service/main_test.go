@@ -22,6 +22,11 @@ func TestCommands(t *testing.T) {
 		{nil, exitUsage, "", usage},
 		{[]string{"bogus"}, exitUsage, "", usage},
 		{[]string{"--help"}, exitDone, usage, ""},
+		{[]string{"--help", "extra"}, exitUsage, "", usage},
+		{[]string{"help"}, exitUsage, "", usage},
+		{[]string{"-h"}, exitUsage, "", usage},
+		{[]string{"-help"}, exitUsage, "", usage},
+		{[]string{"/?"}, exitUsage, "", usage},
 		{[]string{"version"}, exitDone, "warden-hyperv-service dev (protocol 3)\n", ""},
 		{[]string{"version", "extra"}, exitUsage, "", usage},
 		{[]string{"install", "--force"}, exitUsage, "", usage},
@@ -30,6 +35,10 @@ func TestCommands(t *testing.T) {
 		{[]string{"request", "run_script"}, exitUsage, "", usage},
 		{[]string{"request", "ping", "--build-id"}, exitUsage, "", usage},
 		{[]string{"request", "ping", "--other", "x"}, exitUsage, "", usage},
+		{[]string{"request", "--help"}, exitUsage, "", usage},
+		{[]string{"request", "ensure_network", "--build-id=k3v9x2ab"}, exitUsage, "", usage},
+		{[]string{"request", "ensure_network", "--build-id", "k3v9x2ab", "--network=dev"},
+			exitUsage, "", usage},
 	}
 	for _, c := range cases {
 		t.Run(strings.Join(c.args, " "), func(t *testing.T) {
@@ -49,7 +58,7 @@ func TestCommands(t *testing.T) {
 func TestParseRequest(t *testing.T) {
 	t.Parallel()
 	req, ok := parseRequest([]string{"ensure_network", "--build-id", "NOT valid",
-		"--network="})
+		"--network", ""})
 	want := protocol.Request{Version: 3, Op: protocol.OpEnsureNetwork, BuildID: "NOT valid",
 		HasBuildID: true, HasNetwork: true}
 	if !ok || req != want {
@@ -58,5 +67,21 @@ func TestParseRequest(t *testing.T) {
 	req, ok = parseRequest([]string{"ping"})
 	if want := (protocol.Request{Version: 3, Op: protocol.OpPing}); !ok || req != want {
 		t.Errorf("got %+v %v", req, ok)
+	}
+}
+
+// A flag takes its value as the next argument and in no other spelling.
+func TestParseRequestRefuses(t *testing.T) {
+	t.Parallel()
+	for _, args := range [][]string{
+		{"ensure_network", "--build-id=k3v9x2ab"},
+		{"ensure_network", "--network=dev", "--build-id", "k3v9x2ab"},
+		{"ensure_network", "--build-id"},
+		{"ensure_network", "-build-id", "k3v9x2ab"},
+		{"ensure_network", "k3v9x2ab"},
+	} {
+		if req, ok := parseRequest(args); ok {
+			t.Errorf("%q was taken as %+v", args, req)
+		}
 	}
 }

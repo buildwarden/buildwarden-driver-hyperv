@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strings"
 
 	"github.com/buildwarden/buildwarden-driver-hyperv/internal/service"
 	"github.com/buildwarden/buildwarden-driver-hyperv/internal/service/client"
@@ -61,7 +60,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	switch command {
-	case "--help", "-h", "help":
+	case "--help":
 		fmt.Fprint(stdout, usage)
 		return exitDone
 	case "version":
@@ -126,16 +125,14 @@ func parseRequest(args []string) (protocol.Request, bool) {
 	default:
 		return req, false
 	}
-	for i := 1; i < len(args); i++ {
-		flag, value, inline := strings.Cut(args[i], "=")
-		if !inline {
-			if i+1 >= len(args) {
-				return req, false
-			}
-			i++
-			value = args[i]
-		}
-		switch flag {
+	// Each flag is followed by its value, as its own argument.
+	flags := args[1:]
+	if len(flags)%2 != 0 {
+		return req, false
+	}
+	for i := 0; i < len(flags); i += 2 {
+		value := flags[i+1]
+		switch flags[i] {
 		case "--build-id":
 			req.BuildID, req.HasBuildID = value, true
 		case "--network":
