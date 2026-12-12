@@ -18,9 +18,7 @@ import (
 func TestExposure(t *testing.T) {
 	t.Parallel()
 	sys := Windows{}
-	if !sys.Elevated() {
-		t.Skip("setting a directory's owner and DACL needs an elevated process")
-	}
+	needElevation(t)
 	base, err := os.MkdirTemp("", "bwhvs-exposure-")
 	if err != nil {
 		t.Fatal(err)
@@ -65,6 +63,20 @@ func TestExposure(t *testing.T) {
 	}
 }
 
+// needElevation skips a test that makes links or sets owners when the
+// process is not elevated. CI runs elevated, so there it fails instead: a
+// green run means these tests ran.
+func needElevation(t *testing.T) {
+	t.Helper()
+	if (Windows{}).Elevated() {
+		return
+	}
+	if os.Getenv("CI") != "" {
+		t.Fatal("CI runs this test elevated, and this process is not")
+	}
+	t.Skip("making a link and setting an owner need an elevated process")
+}
+
 func setDescriptor(t *testing.T, path string, sd *windows.SECURITY_DESCRIPTOR) {
 	t.Helper()
 	owner, _, err := sd.Owner()
@@ -87,6 +99,7 @@ func setDescriptor(t *testing.T, path string, sd *windows.SECURITY_DESCRIPTOR) {
 // and a link there is removed, with what it points to left as it was.
 func TestCopySelfWritesThroughNoLink(t *testing.T) {
 	t.Parallel()
+	needElevation(t)
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -133,7 +146,7 @@ func TestCopySelfWritesThroughNoLink(t *testing.T) {
 	t.Run("a link there", func(t *testing.T) {
 		path := filepath.Join(base, "link.exe")
 		if err := os.Symlink(target, path); err != nil {
-			t.Skipf("this process cannot make a link: %v", err)
+			t.Fatal(err)
 		}
 		check(t, path)
 	})
@@ -141,7 +154,7 @@ func TestCopySelfWritesThroughNoLink(t *testing.T) {
 		path := filepath.Join(base, "dangling.exe")
 		missing := filepath.Join(base, "missing")
 		if err := os.Symlink(missing, path); err != nil {
-			t.Skipf("this process cannot make a link: %v", err)
+			t.Fatal(err)
 		}
 		check(t, path)
 		if _, err := os.Lstat(missing); err == nil {
@@ -154,6 +167,7 @@ func TestCopySelfWritesThroughNoLink(t *testing.T) {
 // fails, and what the link points to is left as it was.
 func TestOpenFileCreatesNoFileThroughALink(t *testing.T) {
 	t.Parallel()
+	needElevation(t)
 	base := t.TempDir()
 	target := filepath.Join(base, "target")
 	if err := os.WriteFile(target, []byte("kept"), 0o600); err != nil {
@@ -164,7 +178,7 @@ func TestOpenFileCreatesNoFileThroughALink(t *testing.T) {
 	} {
 		path := filepath.Join(base, name)
 		if err := os.Symlink(to, path); err != nil {
-			t.Skipf("this process cannot make a link: %v", err)
+			t.Fatal(err)
 		}
 		file, err := openFile(path, windows.GENERIC_WRITE, windows.CREATE_NEW)
 		if err == nil {
