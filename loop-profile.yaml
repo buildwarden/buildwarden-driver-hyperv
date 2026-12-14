@@ -1,0 +1,26 @@
+# This repository's loop profile, read by the loop in
+# buildwarden/buildwarden-ai-workflow at this trunk, once its config.yaml names
+# this file. The fast gate runs on a Linux worker; the platform gate vets
+# and lints the Windows files from there.
+version: 1
+trunk: program/componentization
+fast_gate:
+  - [make, lint]
+  - [make, test]
+platform_gate:
+  goos: [windows, linux]
+  command: [make, lint]
+toolchain_check: [go, version]
+native:
+  check:
+    windows-hyperv:
+      - [sc.exe, query, vmms]
+  unaffected:
+    windows-hyperv: [docs/, .github/, README.md, AGENTS.md, CLAUDE.md, LICENSE,
+                     loop-profile.yaml]
+triggers:
+  # Wide on purpose: the service is a privileged boundary, specs/ holds its
+  # interface, and the rest decides what make lint and the build do.
+  security: [internal/service/, cmd/warden-hyperv-service/, specs/, .github/,
+             Makefile, .golangci.yml, go.mod, go.sum, loop-profile.yaml]
+  surface: [cmd/warden-hyperv-service/, docs/]

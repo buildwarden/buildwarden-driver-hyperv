@@ -1,0 +1,53 @@
+name: release-service
+
+# The service's release, on its own version line: it runs on a pushed tag
+# service/v* and on nothing else. Its first step refuses, publishing
+# nothing, any tag that is not service/v<major>.<minor>.<patch> exactly, so
+# a -dev or -rc tag, which the repository's rulesets do not reserve,
+# publishes nothing.
+#
+# It publishes a GitHub release named for the tag with the archive and its
+# checksum (.github/scripts/release-archive.sh). There is no code signature
+# and no attestation: the checksum is information about the archive, not a
+# trust root. Only this workflow's one job may write a release.
+
+on:
+  push:
+    tags: ['service/v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-service-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: echo "version=$(sh .github/scripts/release-tag.sh "$TAG")" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: sh .github/scripts/release-archive.sh "$VERSION"
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          gh release create "$TAG" --verify-tag --title "$TAG" \
+            --notes "warden-hyperv-service $VERSION, protocol 3. Install and uninstall: docs/service.md, also in the archive." \
+            "dist/warden-hyperv-service_${VERSION}_windows_amd64.zip" \
+            "dist/warden-hyperv-service_${VERSION}_windows_amd64.zip.sha256"
