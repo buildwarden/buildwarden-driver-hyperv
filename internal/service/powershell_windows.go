@@ -13,8 +13,9 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// NewPowerShell returns the Host of this machine. The system root and the
-// system directory are asked of Windows, never read from the environment.
+// NewPowerShell returns the Host of this machine. The system root, the
+// system directory and the computer's name are asked of Windows, never read
+// from the environment.
 func NewPowerShell() (*PowerShell, error) {
 	system, err := windows.GetSystemDirectory()
 	if err != nil {
@@ -24,7 +25,26 @@ func NewPowerShell() (*PowerShell, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ask Windows for the system root: %w", err)
 	}
-	return &PowerShell{root: root, system: system, start: startProcess}, nil
+	computer, err := computerName()
+	if err != nil {
+		return nil, fmt.Errorf("ask Windows for the computer's name: %w", err)
+	}
+	return &PowerShell{root: root, system: system, computer: computer,
+		start: startProcess}, nil
+}
+
+// computerName is the computer's NetBIOS name, the value Windows gives
+// every process as COMPUTERNAME.
+func computerName() (string, error) {
+	buf := make([]uint16, windows.MAX_COMPUTERNAME_LENGTH+1)
+	n := uint32(len(buf))
+	if err := windows.GetComputerName(&buf[0], &n); err != nil {
+		return "", err
+	}
+	if n == 0 {
+		return "", fmt.Errorf("the name is empty")
+	}
+	return windows.UTF16ToString(buf[:n]), nil
 }
 
 // startProcess runs c and returns its standard output. When ctx ends, the

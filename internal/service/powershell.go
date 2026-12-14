@@ -147,21 +147,25 @@ type psCommand struct {
 	Dir     string
 }
 
-// PowerShell is the Host of a Windows machine. root and system are the
-// system root and the system directory, asked of Windows; start runs a
-// command and returns its standard output.
+// PowerShell is the Host of a Windows machine. root, system and computer
+// are the system root, the system directory and the computer's name, asked
+// of Windows; start runs a command and returns its standard output.
 type PowerShell struct {
-	root   string
-	system string
-	start  func(ctx context.Context, c psCommand) (string, error)
+	root     string
+	system   string
+	computer string
+	start    func(ctx context.Context, c psCommand) (string, error)
 }
 
 // command is the fixed way a script is started: Windows PowerShell by its
 // full path under the system directory, with -NoProfile and
 // -NonInteractive, the script as an encoded command, and an environment
 // built here, not inherited: the system root, a PATH of the system
-// directory only, a PSModulePath of its module directory only, and the
-// script's values.
+// directory only, a PSModulePath of its module directory only, the
+// computer's name, and the script's values. The Hyper-V module needs
+// COMPUTERNAME: it takes its default -ComputerName from it, and without it
+// Get-VMSwitch and Get-VMNetworkAdapter fail with "Value cannot be null.
+// Parameter name: name".
 func (p *PowerShell) command(script string, vars map[string]string) psCommand {
 	shell := p.system + `\WindowsPowerShell\v1.0`
 	modules := shell + `\Modules`
@@ -170,6 +174,7 @@ func (p *PowerShell) command(script string, vars map[string]string) psCommand {
 		"windir=" + p.root,
 		"PATH=" + p.system,
 		"PSModulePath=" + modules,
+		"COMPUTERNAME=" + p.computer,
 		envPrefix + "MODULES=" + modules,
 	}
 	names := make([]string, 0, len(vars))

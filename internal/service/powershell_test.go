@@ -20,7 +20,7 @@ type recorder struct {
 }
 
 func (r *recorder) host() *PowerShell {
-	return &PowerShell{root: `C:\Windows`, system: `C:\Windows\System32`,
+	return &PowerShell{root: `C:\Windows`, system: `C:\Windows\System32`, computer: "HOST-1",
 		start: func(_ context.Context, c psCommand) (string, error) {
 			r.commands = append(r.commands, c)
 			return r.out, r.err
@@ -115,6 +115,7 @@ func TestScriptsAreConstants(t *testing.T) {
 		`windir=C:\Windows`,
 		`PATH=C:\Windows\System32`,
 		`PSModulePath=C:\Windows\System32\WindowsPowerShell\v1.0\Modules`,
+		`COMPUTERNAME=HOST-1`,
 		`BWHVS_MODULES=C:\Windows\System32\WindowsPowerShell\v1.0\Modules`,
 	}
 	for i, c := range first {

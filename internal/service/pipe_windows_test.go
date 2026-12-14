@@ -340,13 +340,16 @@ func TestPipeNameHeld(t *testing.T) {
 
 // The host layer's way of running a script, with real PowerShell and the
 // fixed environment: a constant script that echoes its variables returns
-// each value byte for byte. This proves values pass as data; it does not
-// run a Hyper-V cmdlet.
+// each value byte for byte, and the computer's name as Windows gives it to
+// every process (the Hyper-V module takes its default -ComputerName from
+// COMPUTERNAME). This proves values pass as data; it does not run a Hyper-V
+// cmdlet.
 func TestPowerShellPassesValuesAsData(t *testing.T) {
 	t.Parallel()
-	const echo = psHead + `foreach ($name in 'A', 'B', 'C', 'D', 'E', 'PATH') {
+	const echo = psHead + `foreach ($name in 'A', 'B', 'C', 'D', 'E', 'PATH', 'COMPUTERNAME') {
     $value = [System.Environment]::GetEnvironmentVariable('BWHVS_' + $name)
     if ($name -eq 'PATH') { $value = $env:PATH }
+    if ($name -eq 'COMPUTERNAME') { $value = $env:COMPUTERNAME }
     'V=' + $name + $t + [System.Convert]::ToBase64String($u.GetBytes([string]$value))
 }
 ` + psTail
@@ -384,5 +387,9 @@ func TestPowerShellPassesValuesAsData(t *testing.T) {
 	if !strings.EqualFold(got["PATH"], p.system) {
 		t.Errorf("the script's PATH is %q, want the system directory %q", got["PATH"],
 			p.system)
+	}
+	if want := os.Getenv("COMPUTERNAME"); want == "" || got["COMPUTERNAME"] != want {
+		t.Errorf("the script's COMPUTERNAME is %q, want %q, this process's",
+			got["COMPUTERNAME"], want)
 	}
 }
