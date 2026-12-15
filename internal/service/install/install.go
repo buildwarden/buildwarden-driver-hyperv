@@ -86,6 +86,10 @@ type System interface {
 	// with it, "" when only LocalSystem, Administrators and
 	// TrustedInstaller can write, delete or change it and it is no link.
 	Exposure(path string) (string, error)
+	// Digests returns the SHA-256 of the running image and of the file at
+	// path, each read through a handle that denies writers, path's through
+	// no link.
+	Digests(path string) (self, there string, err error)
 	// Exists reports whether path is there.
 	Exists(path string) (bool, error)
 	// RemoveFile removes a file; an absent one is no error.
@@ -99,8 +103,11 @@ type System interface {
 	RemoveEventSource() error
 	EventSource() (bool, error)
 	// Register registers image as the service: LocalSystem, automatic
-	// start, the image path quoted and followed by run.
+	// start, and Command(image) as its command.
 	Register(image string) error
+	// Stopped reports whether the service control manager says the
+	// registered service is Stopped.
+	Stopped() (bool, error)
 	// Start starts the registered service.
 	Start() error
 	// Await waits up to Wait for the service to say Running, for the
@@ -118,14 +125,23 @@ func fail(fix, format string, args ...any) error {
 	return protocol.Errorf("", fix, format, args...)
 }
 
+// Command is the command a service registered to run image is started
+// with: the image path quoted, followed by run.
+func Command(image string) string { return `"` + image + `" run` }
+
 // Install copies the running image under Program Files, checks the
 // directory before it writes there and the directory and the copy by
 // reading them back, registers the copy and
 // starts it, stopping at the first failure. It reports success only when
-// the service runs, serves its pipe and answers a ping.
+// the service runs, serves its pipe and answers a ping. A service already
+// registered is never replaced: see already.
 func Install(sys System, out io.Writer) error {
-	if err := installable(sys); err != nil {
+	state, image, err := installable(sys)
+	if err != nil {
 		return err
+	}
+	if state == Registered {
+		return already(sys, image, out)
 	}
 	file, digest, err := place(sys)
 	if err != nil {
@@ -150,22 +166,76 @@ func Install(sys System, out io.Writer) error {
 	return nil
 }
 
-// installable refuses an install that cannot start: a shell that is not
-// elevated, and a service that is already registered.
-func installable(sys System) error {
+// installable refuses an install that cannot start, a shell that is not
+// elevated and a service marked for deletion, and returns the
+// registration it read.
+func installable(sys System) (State, string, error) {
 	if !sys.Elevated() {
-		return fail(elevateFix, "install needs an elevated shell")
+		return Absent, "", fail(elevateFix, "install needs an elevated shell")
 	}
 	state, image, err := sys.Registration()
 	switch {
 	case err != nil:
-		return fail("", "read the registration of %s: %v", protocol.ServiceName, err)
+		return Absent, "", fail("", "read the registration of %s: %v",
+			protocol.ServiceName, err)
 	case state == MarkedForDeletion:
-		return fail(markedFix, "%s is marked for deletion", protocol.ServiceName)
-	case state == Registered:
+		return Absent, "", fail(markedFix, "%s is marked for deletion",
+			protocol.ServiceName)
+	}
+	return state, image, nil
+}
+
+// already is install over a registered service. It succeeds when the
+// service is registered to run install's copy, the copy's contents equal
+// the running file's, the directory and the copy pass the checks a new
+// copy passes, and the service answers as after an install, which it is
+// started for when it is stopped. Anything else is refused, and nothing is
+// changed but that start.
+func already(sys System, image string, out io.Writer) error {
+	dir, file, err := paths(sys)
+	if err != nil {
+		return err
+	}
+	if !strings.EqualFold(image, Command(file)) {
 		return fail(reinstallFix, "%s is already installed (%s)",
 			protocol.ServiceName, image)
 	}
+	self, there, err := sys.Digests(file)
+	if err != nil {
+		return fail(reinstallFix, "%s is already installed (%s), "+
+			"and its file cannot be read: %v", protocol.ServiceName, image, err)
+	}
+	if self != there {
+		return fail(reinstallFix, "%s is already installed (%s), with another file: "+
+			"its sha256 is %s, this file's %s",
+			protocol.ServiceName, image, there, self)
+	}
+	for _, path := range []string{dir, file} {
+		if err := closed(sys, path); err != nil {
+			return err
+		}
+	}
+	stopped, err := sys.Stopped()
+	if err != nil {
+		return fail(startFix, "read the state of %s: %v", protocol.ServiceName, err)
+	}
+	if stopped {
+		if err := sys.Start(); err != nil {
+			return fail(startFix, "%s did not reach Running: %v; registered: %s",
+				protocol.ServiceName, err, file)
+		}
+	}
+	if err := sys.Await(); err != nil {
+		return awaitFailure(err, file)
+	}
+	how := "it runs"
+	if stopped {
+		how = "it was stopped and is started"
+	}
+	fmt.Fprintf(out, "%s is already installed from this file; %s.\n",
+		protocol.ServiceName, how)
+	fmt.Fprintf(out, "  file: %s\n  sha256: %s\n", file, there)
+	fmt.Fprintf(out, "  pipe: %s (protocol %d)\n", protocol.PipeName, protocol.Version)
 	return nil
 }
 
