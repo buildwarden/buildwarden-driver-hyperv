@@ -250,3 +250,43 @@ func TestCopySelfStartedThroughALink(t *testing.T) {
 		}
 	})
 }
+
+// install over a registered service compares the running image with the
+// file at install's path: a copy of the image is equal, another file is
+// not, and a link to the image is read as the link, never where it leads.
+func TestDigests(t *testing.T) {
+	t.Parallel()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	image, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := t.TempDir()
+	same := filepath.Join(base, "same.exe")
+	other := filepath.Join(base, "other.exe")
+	for path, data := range map[string][]byte{same: image, other: []byte("another file")} {
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if self, there, err := (Windows{}).Digests(same); err != nil || self != there ||
+		self != sum(image) {
+		t.Errorf("a copy: %q %q %v", self, there, err)
+	}
+	if self, there, err := (Windows{}).Digests(other); err != nil || self == there {
+		t.Errorf("another file: %q %q %v", self, there, err)
+	}
+	if _, _, err := (Windows{}).Digests(filepath.Join(base, "absent.exe")); err == nil {
+		t.Error("an absent file was read")
+	}
+	link := filepath.Join(base, "link.exe")
+	if err := os.Symlink(exe, link); err != nil {
+		t.Skipf("no symbolic link: %v", err)
+	}
+	if self, there, err := (Windows{}).Digests(link); err == nil && self == there {
+		t.Error("a link to the image was read where it leads")
+	}
+}
