@@ -38,7 +38,8 @@ func (d *Driver) Clean(ctx context.Context, req *drivercmd.CleanRequest) (int, e
 	defer unlock()
 	var fixes []string
 	results := d.removeBuilds(ctx, ids, removeOpts{w: w, root: root,
-		settleIfRemoved: true})
+		settleIfRemoved: true, removalLimit: cleanStartLimit,
+		readLimit: cleanStartLimit})
 	cleaned := 0
 	hasDir := map[string]bool{}
 	for _, id := range byDir {
@@ -109,7 +110,9 @@ func notCleanedLine(r *removal, byVMsAlone bool) (line, fix string) {
 // command's error: nothing is reported clean that was not looked at.
 func (d *Driver) findBuilds(ctx context.Context, root string) (byVM, byDir []string,
 	err error) {
-	vms, err := d.prov.ListVMs(ctx, "warden-")
+	out, err := d.ps.done(ctx, "listing the builds' VMs", cleanStartLimit,
+		listVMsScript("warden-"))
+	vms := nonEmptyLines(strings.TrimSuffix(strings.TrimSpace(out), psDone))
 	if err != nil {
 		return nil, nil, driver.Fixable(doctorFix+", then run warden clean --driver "+
 			"hyperv again", "could not list this host's VMs: %v", err)
@@ -196,18 +199,35 @@ func (d *Driver) cacheInUse(ctx context.Context, req *drivercmd.CleanRequest,
 		return "an image prepare is running"
 	}
 	defer unlock()
-	disks, err := d.prov.DisksInUse(ctx)
+	out, err := d.ps.done(ctx, "reading the disks the host's VMs use", psLimit,
+		diskUsersScript)
 	if err != nil {
 		return fmt.Sprintf("the disks this host's VMs use could not be read: %v", err)
 	}
 	under := strings.ToLower(filepath.Clean(s.dir)) + string(filepath.Separator)
-	for _, disk := range disks {
-		if strings.HasPrefix(strings.ToLower(filepath.Clean(disk)), under) {
-			return "a VM uses " + disk
+	for _, kv := range keyValues(out) {
+		vm, disk, ok := strings.Cut(kv[1], "|")
+		if kv[0] == "DISK" && ok &&
+			strings.HasPrefix(strings.ToLower(filepath.Clean(disk)), under) {
+			return "VM " + vm + " uses " + disk
 		}
 	}
 	return ""
 }
+
+// diskUsersScript prints every disk a VM of the host has attached, and each
+// parent of it, with the VM's name.
+const diskUsersScript = `foreach ($vm in @(Get-VM)) {
+  foreach ($d in @(Get-VMHardDiskDrive -VM $vm)) {
+    $p = $d.Path
+    while ($p) {
+      "DISK=$($vm.Name)|$p"
+      $p = (Get-VHD -Path $p -ErrorAction SilentlyContinue).ParentPath
+    }
+  }
+}
+'` + psDone + `'
+`
 
 // dirBuilds lists the build IDs with a work directory under root.
 func dirBuilds(root string) (byDir []string, err error) {

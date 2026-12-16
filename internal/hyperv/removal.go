@@ -19,10 +19,16 @@ import (
 // teardownBudget, under warden's 60 s; the split inside it is budget's.
 const (
 	teardownBudget = 50 * time.Second
-	// removalLimit bounds the one start that removes a set of builds' VMs.
+	// removalLimit bounds the one start that removes a build's VMs, in run's
+	// teardown and in reap.
 	removalLimit = 20 * time.Second
-	// readBackLimit bounds the read after the settle.
+	// readBackLimit bounds the read after the settle in run's teardown, and
+	// reapReadLimit in reap, whose budget also holds the kill wait.
 	readBackLimit = 10 * time.Second
+	reapReadLimit = 5 * time.Second
+	// cleanStartLimit bounds each of clean's three starts, the listing, the
+	// removal and the read-back: each spans every build of the sweep.
+	cleanStartLimit = 120 * time.Second
 	// settleWait is how long after the removal start a late VM is waited
 	// for before the second read.
 	settleWait = 10 * time.Second
@@ -115,8 +121,9 @@ type removeOpts struct {
 	// anything was removed for clean (settleIfRemoved).
 	settle          bool
 	settleIfRemoved bool
-	// keepDirs lists builds whose work directory stays whatever happened.
-	foundByVMs map[string]bool
+	// removalLimit and readLimit bound the removal start and the second
+	// read; zero is run's teardown's (removalLimit, readBackLimit).
+	removalLimit, readLimit time.Duration
 }
 
 // removalScript turns off and removes every VM of each name, reads the host
@@ -193,7 +200,13 @@ func (d *Driver) removeBuilds(ctx context.Context, ids []string,
 	if len(ids) == 0 {
 		return out
 	}
-	d.removeVMs(ctx, ids, out, opt.w)
+	if opt.removalLimit == 0 {
+		opt.removalLimit = removalLimit
+	}
+	if opt.readLimit == 0 {
+		opt.readLimit = readBackLimit
+	}
+	d.removeVMs(ctx, ids, out, opt)
 	removedAt := d.now()
 	for _, id := range ids {
 		r := out[id]
@@ -209,7 +222,7 @@ func (d *Driver) removeBuilds(ctx context.Context, ids []string,
 		any = any || r.count > 0
 	}
 	if opt.settle || opt.settleIfRemoved && any {
-		d.secondRead(ctx, ids, out, removedAt)
+		d.secondRead(ctx, ids, out, removedAt, opt.readLimit)
 	}
 	for _, id := range ids {
 		r := out[id]
@@ -225,12 +238,12 @@ func (d *Driver) removeBuilds(ctx context.Context, ids []string,
 
 // removeVMs is the removal start and what it printed.
 func (d *Driver) removeVMs(ctx context.Context, ids []string, out map[string]*removal,
-	w io.Writer) {
-	text, err := d.ps.done(ctx, "the removal of the builds' VMs", removalLimit,
+	opt removeOpts) {
+	text, err := d.ps.done(ctx, "the removal of the builds' VMs", opt.removalLimit,
 		removalScript(ids))
 	seen := map[string]bool{}
 	if err == nil {
-		err = readRemoval(text, out, seen, w)
+		err = readRemoval(text, out, seen, opt.w)
 	}
 	// A name the start did not report on is not known, which is stayed.
 	for _, id := range ids {
@@ -262,14 +275,14 @@ func natSwitchLeft(id string) error {
 // start, and reads the VM names once more. A VM read then is reported and
 // not removed by this command.
 func (d *Driver) secondRead(ctx context.Context, ids []string, out map[string]*removal,
-	removedAt time.Time) {
+	removedAt time.Time, limit time.Duration) {
 	if wait := d.settle - d.now().Sub(removedAt); wait > 0 {
 		select {
 		case <-ctx.Done():
-		case <-time.After(wait):
+		case <-d.after(wait):
 		}
 	}
-	text, err := d.ps.done(ctx, "the second read of the builds' VMs", readBackLimit,
+	text, err := d.ps.done(ctx, "the second read of the builds' VMs", limit,
 		readBackScript(ids))
 	seen := map[string]bool{}
 	for _, kv := range keyValues(text) {

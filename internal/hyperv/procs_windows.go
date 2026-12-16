@@ -9,8 +9,6 @@ import (
 	"time"
 
 	"golang.org/x/sys/windows"
-
-	"github.com/buildwarden/buildwarden/driver"
 )
 
 var hostProcesses = processes{self: selfProcess, end: endProcess}
@@ -35,69 +33,51 @@ func selfProcess() (process, error) {
 	return identity(windows.CurrentProcess(), os.Getpid())
 }
 
-func couldNotLookAt(pid int, err error) error {
-	return driver.Fixable(procFix, "could not look at process %d: %v", pid, err)
+// winProcs is the procSystem of this host.
+type winProcs struct{}
+
+// winHandle is an open process handle.
+type winHandle struct {
+	h   windows.Handle
+	pid int
 }
 
-func cannotEnd(pid int) error {
-	return driver.Fixable(procFix, "cannot end the build's driver, process %d", pid)
-}
-
-// endProcess opens the process once with the rights to read, end and wait,
-// so its ID cannot be reused between the match and the end.
-func endProcess(p process, wait time.Duration) (bool, error) {
-	pid := uint32(p.PID) //nolint:gosec // a process ID read from this driver's state file
-	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|
-		windows.PROCESS_TERMINATE|windows.SYNCHRONIZE, false, pid)
+func (winProcs) open(pid int, end bool) (procHandle, error) {
+	rights := uint32(windows.PROCESS_QUERY_LIMITED_INFORMATION)
+	if end {
+		rights |= windows.PROCESS_TERMINATE | windows.SYNCHRONIZE
+	}
+	id := uint32(pid) //nolint:gosec // a process ID read from this driver's state file
+	h, err := windows.OpenProcess(rights, false, id)
 	switch {
 	case errors.Is(err, windows.ERROR_INVALID_PARAMETER):
-		return false, nil // no such process
+		return nil, tagged{error: err, tag: errNoProcess}
 	case errors.Is(err, windows.ERROR_ACCESS_DENIED):
-		return false, deniedProcess(p, pid)
+		return nil, tagged{error: err, tag: errProcDenied}
 	case err != nil:
-		return false, couldNotLookAt(p.PID, err)
+		return nil, err
 	}
-	defer func() { _ = windows.CloseHandle(h) }()
-	// A handle already signalled is a process that has ended.
-	if ev, _ := windows.WaitForSingleObject(h, 0); ev == windows.WAIT_OBJECT_0 {
-		return false, nil
-	}
-	got, err := identity(h, p.PID)
-	if err != nil {
-		return false, couldNotLookAt(p.PID, err)
-	}
-	if got != p {
-		return false, nil
-	}
-	if err := windows.TerminateProcess(h, 1); err != nil {
-		return false, cannotEnd(p.PID)
-	}
-	ms := uint32(wait / time.Millisecond) //nolint:gosec // a constant of seconds
-	if ev, _ := windows.WaitForSingleObject(h, ms); ev != windows.WAIT_OBJECT_0 {
-		return false, driver.Fixable("run warden clean --driver hyperv again",
-			"the build's driver, process %d, was ended and is not gone after %s",
-			p.PID, wait)
-	}
-	return true, nil
+	return winHandle{h: h, pid: pid}, nil
 }
 
-// deniedProcess decides a process that may not be opened to end: when it is
-// the build's, that is said; when it is another, it is left.
-func deniedProcess(p process, pid uint32) error {
-	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
-	switch {
-	case errors.Is(err, windows.ERROR_INVALID_PARAMETER):
-		return nil
-	case err != nil:
-		return couldNotLookAt(p.PID, err)
-	}
-	defer func() { _ = windows.CloseHandle(h) }()
-	got, err := identity(h, p.PID)
-	if err != nil {
-		return couldNotLookAt(p.PID, err)
-	}
-	if got != p {
-		return nil
-	}
-	return cannotEnd(p.PID)
+func (w winHandle) identity() (process, error) { return identity(w.h, w.pid) }
+
+func (w winHandle) exited() bool {
+	ev, _ := windows.WaitForSingleObject(w.h, 0)
+	return ev == windows.WAIT_OBJECT_0
+}
+
+func (w winHandle) terminate() error { return windows.TerminateProcess(w.h, 1) }
+
+func (w winHandle) gone(wait time.Duration) bool {
+	ms := uint32(wait / time.Millisecond) //nolint:gosec // a constant of seconds
+	ev, _ := windows.WaitForSingleObject(w.h, ms)
+	return ev == windows.WAIT_OBJECT_0
+}
+
+func (w winHandle) close() { _ = windows.CloseHandle(w.h) }
+
+// endProcess is processes.end on this host.
+func endProcess(p process, wait time.Duration) (bool, error) {
+	return endProcessOn(winProcs{}, p, wait)
 }

@@ -1,0 +1,19 @@
+build link 100.127.255.252/30 (default)
+build link: no host interface overlaps it
+Hyper-V hypervisor present ........... yes
+Hyper-V feature enabled .............. yes
+Token read ........................... limited
+Hyper-V Administrators ............... yes (covers: New-VM, Start-VM, Remove-VM, adapters, VHDX)
+Full Administrator ................... no  (needed for: warden setup only)
+Network service ...................... BuildWardenHyperVService answering, protocol 3, version v1.2.3
+Relay boot disk ...................... <relay>/hyperv-relay-boot.vhdx (link channel 2)
+Guest executor ....................... BLOCKED: this warden-driver-hyperv.exe was built without the guest executor
+    -> build it with 'make build' in this driver's source, which embeds warden-io
+Image cache .......................... <cache> ([driver.hyperv] cache_dir)
+Prepared base ........................ layer.vhdx, 2h old, evaluation grace ends 2026-12-26 10:00Z (9.9d left)
+VM lifecycle ......................... OK (by Hyper-V Administrators)
+Build network ........................ no durable network configured: none yet; the first build's request makes it on 192.168.240.0/20
+Relay resolvers ...................... 9.9.9.9 (from interface Ethernet (the IPv4 default route's))
+
+Not ready: this warden-driver-hyperv.exe was built without the guest executor
+blocked: true

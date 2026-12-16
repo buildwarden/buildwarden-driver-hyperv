@@ -255,18 +255,18 @@ func (f setupFacts) check(nat string, prefix netip.Prefix, hostIP netip.Addr) er
 func (d *Driver) reportSetup(ctx context.Context, out io.Writer, network, nat string,
 	prefix netip.Prefix, hostIP netip.Addr, how string, unused []string) {
 	fmt.Fprintln(out, "Durable network ready.")
-	fmt.Fprintf(out, "  %s%s  (%s, host %s)  [%s]\n",
-		dotted("NAT (Internal switch, host address, NAT)"), nat, prefix, hostIP, how)
+	fmt.Fprintf(out, "  NAT (Internal switch, host address, NAT) .... %s  (%s, host %s)"+
+		"  [%s]\n", nat, prefix, hostIP, how)
 	if len(unused) > 0 {
-		fmt.Fprintf(out, "  %s%s\n", dotted("Not used by this driver, left as they are"),
+		fmt.Fprintf(out, "  Not used by this driver, left as they are ... %s\n",
 			strings.Join(unused, ", "))
 	}
 	fmt.Fprintf(out, "Builds use it once it is configured:\n  [driver.hyperv] network = "+
 		"%q   (or --network %s)\n", network, network)
 	if st := d.serviceState(ctx); st.State == svcAnswering {
-		fmt.Fprintf(out, "%s%s answering, protocol %d\n", dotted("Network service"),
+		fmt.Fprintf(out, "Network service .... %s answering, protocol %d\n",
 			protocol.ServiceName, protocol.Version)
 	} else {
-		fmt.Fprintf(out, "%s%s\n    -> %s\n", dotted("Network service"), st.Msg, st.Fix)
+		fmt.Fprintf(out, "Network service .... %s\n    -> %s\n", st.Msg, st.Fix)
 	}
 }

@@ -21,6 +21,16 @@ type fakePS struct {
 	mu      sync.Mutex
 	rules   []psRule
 	scripts []string
+	// starts is every start's step and limit, beside scripts.
+	starts []psStart
+	// hook, when set, sees each start before it is answered.
+	hook func(step string, limit time.Duration, script string)
+}
+
+// psStart is one recorded start.
+type psStart struct {
+	step  string
+	limit time.Duration
 }
 
 type psRule struct {
@@ -31,11 +41,15 @@ type psRule struct {
 
 func (f *fakePS) on(key, out string) { f.rules = append(f.rules, psRule{key: key, out: out}) }
 
-func (f *fakePS) run(_ context.Context, _ string, _ time.Duration,
+func (f *fakePS) run(_ context.Context, step string, limit time.Duration,
 	script string) (string, error) {
+	if f.hook != nil {
+		f.hook(step, limit, script)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.scripts = append(f.scripts, script)
+	f.starts = append(f.starts, psStart{step: step, limit: limit})
 	for _, r := range f.rules {
 		if strings.Contains(script, r.key) {
 			return r.out, r.err
@@ -68,11 +82,23 @@ type fakeService struct {
 	pid     uint32
 	pidErr  error
 	earlier string
+	// hook, when set, sees each request before it is answered.
+	hook func(protocol.Request)
+	// failDialFrom, when set, refuses that dial and every later one.
+	failDialFrom int
+	dials        int
 }
 
 func (f *fakeService) Dial(context.Context) (net.Conn, error) {
 	if f.dialErr != nil {
 		return nil, f.dialErr
+	}
+	f.mu.Lock()
+	f.dials++
+	refused := f.failDialFrom > 0 && f.dials >= f.failDialFrom
+	f.mu.Unlock()
+	if refused {
+		return nil, errors.New("the pipe did not open")
 	}
 	client, server := net.Pipe()
 	go func() {
@@ -89,6 +115,9 @@ func (f *fakeService) Dial(context.Context) (net.Conn, error) {
 		f.mu.Lock()
 		f.requests = append(f.requests, req)
 		f.mu.Unlock()
+		if f.hook != nil {
+			f.hook(req)
+		}
 		resp := f.answer(req)
 		if resp.Version != protocol.Version {
 			// Another protocol's answer, as that service would write it.
@@ -172,6 +201,7 @@ func testDriver(t *testing.T) *Driver {
 		executor:     func() ([]byte, error) { return []byte("executor"), nil },
 		userCacheDir: func() (string, error) { return t.TempDir(), nil },
 		now:          time.Now,
+		after:        time.After,
 		waits: waits{connect: time.Second, ping: time.Second, ensure: time.Second,
 			teardown: time.Second},
 	}
@@ -188,4 +218,59 @@ func withPS(d *Driver) *fakePS {
 	ps := &fakePS{}
 	d.ps, d.prov = ps.run, psProvisioner{ps: ps.run}
 	return ps
+}
+
+// eventLog is an ordered record several fakes share.
+type eventLog struct {
+	mu   sync.Mutex
+	list []string
+}
+
+func (e *eventLog) add(s string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.list = append(e.list, s)
+}
+
+// index is the place of the first event that contains s, or -1.
+func (e *eventLog) index(s string) int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for i, ev := range e.list {
+		if strings.Contains(ev, s) {
+			return i
+		}
+	}
+	return -1
+}
+
+// fakeClock is a clock a test moves: after passes the wait at once.
+type fakeClock struct {
+	mu  sync.Mutex
+	t   time.Time
+	log []time.Duration
+}
+
+func (c *fakeClock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+func (c *fakeClock) pass(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.t = c.t.Add(d)
+}
+
+// after records the wait, passes it and fires.
+func (c *fakeClock) after(d time.Duration) <-chan time.Time {
+	c.mu.Lock()
+	c.t = c.t.Add(d)
+	c.log = append(c.log, d)
+	t := c.t
+	c.mu.Unlock()
+	ch := make(chan time.Time, 1)
+	ch <- t
+	return ch
 }

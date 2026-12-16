@@ -50,6 +50,7 @@ func (d *Driver) Reap(_ context.Context, req *drivercmd.ReapRequest) (int, error
 		}
 	}
 	r := d.removeBuilds(ctx, []string{st.BuildID}, removeOpts{w: w, root: st.TmpRoot,
-		switchUntil: began.Add(35 * time.Second), settle: true})[st.BuildID]
+		switchUntil: began.Add(35 * time.Second), settle: true,
+		readLimit: reapReadLimit})[st.BuildID]
 	return removed + r.count, r.err()
 }

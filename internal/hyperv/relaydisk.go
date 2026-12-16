@@ -59,15 +59,19 @@ func exeDir() string {
 	return filepath.Dir(exe)
 }
 
+// errRelayMissing is in the chain of the refusal of a disk that is not
+// beside the driver, which doctor's row says in its own short form.
+var errRelayMissing = errors.New("the relay boot disk is not beside the driver")
+
 // relayDisk resolves the relay boot disk and checks it: found beside the
 // driver as a regular file, the configured digest checks (none unless a
 // later item configures one), then the link-channel stamp. Each refusal is
 // fixable and raised before anything of a build exists.
 func relayDisk(ctx context.Context, src relaysource.RelaySource, dir string) (string, error) {
 	fix := relayDiskFix(dir)
-	missing := driver.Fixable(fix,
+	missing := tagged{tag: errRelayMissing, error: driver.Fixable(fix,
 		"the relay boot disk %s is not beside the driver (looked in %s)",
-		relayDiskName, dir)
+		relayDiskName, dir)}
 	relay, err := src.Relay(ctx)
 	// The source's second place, a source tree, is not beside the driver.
 	if err != nil || relay.Origin != "bundled" {

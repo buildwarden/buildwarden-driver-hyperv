@@ -97,7 +97,11 @@ func (d *Driver) Doctor(ctx context.Context, req *drivercmd.DoctorRequest) (bool
 			"setup once and configure the durable network", state)
 	}
 
-	if disk, err := relayDisk(ctx, d.relay, d.relayDir); err != nil {
+	if disk, err := relayDisk(ctx, d.relay, d.relayDir); errors.Is(err, errRelayMissing) {
+		r.row("Relay boot disk", "BLOCKED: not beside the driver (%s)", d.relayDir)
+		fmt.Fprintf(r.w, "    -> %s\n", relayDiskFix(d.relayDir))
+		r.block(err.Error())
+	} else if err != nil {
 		r.blocked("Relay boot disk", err)
 	} else {
 		r.row("Relay boot disk", "%s (link channel %d)", disk, relayBootChannel)

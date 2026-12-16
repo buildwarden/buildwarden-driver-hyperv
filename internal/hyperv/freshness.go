@@ -100,20 +100,29 @@ func startDetachedPrepare(reqPath, logPath, resultPath string) error {
 		return err
 	}
 	defer func() { _ = log.Close() }()
-	env := []string{"WARDEN_DRIVER_RESULT=" + resultPath}
-	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(strings.ToUpper(kv), "WARDEN_DRIVER_REQUEST=") &&
-			!strings.HasPrefix(strings.ToUpper(kv), "WARDEN_DRIVER_RESULT=") {
-			env = append(env, kv)
-		}
-	}
-	p, err := os.StartProcess(exe, []string{exe, drivercmd.CmdImagePrepare},
+	argv, env := refreshChild(exe, resultPath, os.Environ())
+	p, err := os.StartProcess(exe, argv,
 		&os.ProcAttr{Files: []*os.File{in, log, log}, Env: env, Sys: detachedAttr()})
 	if err != nil {
 		fmt.Fprintf(log, "[warden] could not start %s: %v\n", exe, err)
 		return err
 	}
 	return p.Release()
+}
+
+// refreshChild is the refresh child's command line and environment: the
+// one argument image-prepare, the result file named, and the contract's
+// request variable removed, so the child reads its request on standard
+// input.
+func refreshChild(exe, resultPath string, environ []string) (argv, env []string) {
+	env = []string{"WARDEN_DRIVER_RESULT=" + resultPath}
+	for _, kv := range environ {
+		if !strings.HasPrefix(strings.ToUpper(kv), "WARDEN_DRIVER_REQUEST=") &&
+			!strings.HasPrefix(strings.ToUpper(kv), "WARDEN_DRIVER_RESULT=") {
+			env = append(env, kv)
+		}
+	}
+	return []string{exe, drivercmd.CmdImagePrepare}, env
 }
 
 // prepareRunning reports whether a prepare holds the prepare lock.

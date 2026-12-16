@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"sync/atomic"
 	"time"
 
 	"github.com/buildwarden/buildwarden/driver"
@@ -74,16 +75,27 @@ func (d *Driver) ask(ctx context.Context, req protocol.Request,
 	if err != nil {
 		return protocol.Response{}, &askError{err: err}
 	}
-	waitCtx, cancel := context.WithTimeout(ctx, wait)
-	defer cancel()
-	stop := context.AfterFunc(waitCtx, func() { _ = conn.Close() })
+	// The wait is the driver's clock's; when it passes, or ctx ends, the
+	// connection is closed and the request is not known to have been served.
+	var waited atomic.Bool
+	answered := make(chan struct{})
+	passed := d.after(wait)
+	go func() {
+		select {
+		case <-passed:
+			waited.Store(true)
+			_ = conn.Close()
+		case <-ctx.Done():
+			_ = conn.Close()
+		case <-answered:
+		}
+	}()
 	resp, err := client.RoundTrip(conn, req)
-	stop()
+	close(answered)
 	_ = conn.Close()
 	if err != nil {
-		waited := ctx.Err() == nil && waitCtx.Err() != nil
-		return protocol.Response{}, &askError{err: err, sent: true, waited: waited,
-			wait: wait}
+		return protocol.Response{}, &askError{err: err, sent: true,
+			waited: ctx.Err() == nil && waited.Load(), wait: wait}
 	}
 	return resp, nil
 }

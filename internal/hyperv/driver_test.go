@@ -482,7 +482,7 @@ func TestDoctor(t *testing.T) {
 	for _, row := range []string{
 		"Network service ...................... BLOCKED: BuildWardenHyperVService is " +
 			"installed but not running",
-		"Relay boot disk ...................... BLOCKED: the relay boot disk",
+		`Relay boot disk ...................... BLOCKED: not beside the driver (C:\tools\warden)`,
 		"Guest executor ....................... BLOCKED: no executor",
 		"VM lifecycle ......................... BLOCKED",
 		"Build network ........................ BLOCKED: this host already has the NAT other-nat",

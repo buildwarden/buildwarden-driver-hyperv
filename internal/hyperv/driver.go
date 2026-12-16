@@ -51,7 +51,10 @@ type Driver struct {
 	// parent.
 	userCacheDir func() (string, error)
 	now          func() time.Time
-	waits        waits
+	// after is the clock's timer: every wait of the driver on the service
+	// and the settle go through it, so a test's clock can pass them.
+	after func(time.Duration) <-chan time.Time
+	waits waits
 }
 
 // waits are how long the driver waits on the service. All are constants of
@@ -64,7 +67,7 @@ type waits struct {
 	// ensure bounds ensure_network's answer, the specification's wait.
 	ensure time.Duration
 	// teardown bounds teardown_network's answer in clean, the
-	// specification's wait. Run's teardown and reap wait less (budget.go).
+	// specification's wait. Run's teardown and reap wait less (removal.go).
 	teardown time.Duration
 }
 
@@ -82,6 +85,7 @@ func New() *Driver {
 		executor:     executor.Bytes,
 		userCacheDir: os.UserCacheDir,
 		now:          time.Now,
+		after:        time.After,
 		waits: waits{
 			connect:  protocol.ConnectWait,
 			ping:     protocol.PingWait,

@@ -398,10 +398,14 @@ foreach ($d in (Get-VM | Get-VMHardDiskDrive)) {
 	return nonEmptyLines(strings.TrimSuffix(strings.TrimSpace(out), psDone)), nil
 }
 
+// listVMsScript names the VMs whose names start with prefix.
+func listVMsScript(prefix string) string {
+	return fmt.Sprintf("Get-VM -Name '%s*' -ErrorAction SilentlyContinue | "+
+		"ForEach-Object { $_.Name }\n'%s'\n", psEscapeSingle(prefix), psDone)
+}
+
 func (p psProvisioner) ListVMs(ctx context.Context, prefix string) ([]string, error) {
-	out, err := p.ps1(ctx, "listing the VMs named "+prefix+"*", fmt.Sprintf(
-		"Get-VM -Name '%s*' -ErrorAction SilentlyContinue | ForEach-Object { $_.Name }\n"+
-			"'%s'\n", psEscapeSingle(prefix), psDone))
+	out, err := p.ps1(ctx, "listing the VMs named "+prefix+"*", listVMsScript(prefix))
 	if err != nil {
 		return nil, err
 	}
@@ -447,6 +451,7 @@ func (p psProvisioner) StopVM(ctx context.Context, name string) error {
 if (Get-VM -Name '%[1]s' -ErrorAction SilentlyContinue) {
     Stop-VM -Name '%[1]s' -Force -TurnOff
 }
-`, name))
+'%[2]s'
+`, psEscapeSingle(name), psDone))
 	return err
 }
