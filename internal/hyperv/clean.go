@@ -75,10 +75,14 @@ func (d *Driver) Clean(ctx context.Context, req *drivercmd.CleanRequest) (int, e
 		sort.Strings(notCleaned)
 		// The fixes end by naming clean only when a later clean finds one
 		// of these builds again, and then name it once: the ending stands
-		// for each build's own step that is clean and nothing else.
+		// for the clean each build's own fix ends with.
 		if again {
-			fixes = append(withoutCleanSteps(fixes),
-				"then run warden clean --driver hyperv again")
+			fixes = withoutEndingClean(fixes)
+			ending := "run warden clean --driver hyperv again"
+			if len(fixes) > 0 {
+				ending = "then " + ending
+			}
+			fixes = append(fixes, ending)
 		}
 		err := driver.Fixable(strings.Join(fixes, "; "),
 			"not cleaned: build %s", strings.Join(notCleaned, ", build "))
@@ -90,18 +94,22 @@ func (d *Driver) Clean(ctx context.Context, req *drivercmd.CleanRequest) (int, e
 	return cleaned, cacheErr
 }
 
-// withoutCleanSteps is the builds' fixes without the steps that are
-// warden clean --driver hyperv and nothing else. A step that names clean
-// beside another command stays.
-func withoutCleanSteps(fixes []string) []string {
+// withoutEndingClean is the builds' fixes, each without the steps it ends
+// with that are warden clean --driver hyperv and nothing else; a fix made
+// of such steps alone is left out. A clean step that another step follows
+// stays, as the step after it may refer to it, and so does a step that
+// names clean beside another command.
+func withoutEndingClean(fixes []string) []string {
 	var out []string
 	for _, fix := range fixes {
-		var steps []string
-		for _, step := range strings.Split(fix, "; ") {
-			bare := strings.TrimSuffix(strings.TrimPrefix(step, "then "), " again")
+		steps := strings.Split(fix, "; ")
+		for len(steps) > 0 {
+			last := steps[len(steps)-1]
+			bare := strings.TrimSuffix(strings.TrimPrefix(last, "then "), " again")
 			if bare != "run warden clean --driver hyperv" {
-				steps = append(steps, step)
+				break
 			}
+			steps = steps[:len(steps)-1]
 		}
 		if len(steps) > 0 {
 			out = append(out, strings.Join(steps, "; "))

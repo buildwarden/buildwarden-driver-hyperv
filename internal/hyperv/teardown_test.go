@@ -767,9 +767,11 @@ func TestCleanCacheAfterSweep(t *testing.T) {
 
 // TestCleanFixEnding: clean's error ends its fixes with "then run warden
 // clean --driver hyperv again" only when a later clean finds one of the
-// builds it names. A build found by its VMs alone, whose VMs are gone and
-// which leaves a switch, is not found again, and its fix ends at its own
-// commands.
+// builds it names, and that ending stands for the clean each build's own
+// fix ends with; a clean step that other steps follow stays where it is,
+// and a fix that is the ending alone does not begin with "then". A build
+// found by its VMs alone, whose VMs are gone and which leaves a switch, is
+// not found again, and its fix ends at its own commands.
 func TestCleanFixEnding(t *testing.T) {
 	ctx := context.Background()
 	const again = "then run warden clean --driver hyperv again"
@@ -827,6 +829,61 @@ func TestCleanFixEnding(t *testing.T) {
 			t.Errorf("the build's line:\n%s", w.String())
 		}
 	})
+	// The fix of a VM that stayed begins with clean and goes on from it:
+	// it stays whole and in its order, before the ending.
+	const stayedOut = "VM=warden-build-aaaaaaaa|present|access denied\n" +
+		"VM=warden-relay-aaaaaaaa|removed|\nNATSWITCH=warden-aaaaaaaa|absent|\n"
+	const stayedFix = "run warden clean --driver hyperv; if it stays, from an " +
+		"elevated shell: Remove-VM -Name warden-build-aaaaaaaa -Force"
+	t.Run("a VM that stayed", func(t *testing.T) {
+		d, ps, req, w := cleanHost(t, "warden-build-aaaaaaaa\n", "aaaaaaaa")
+		ps.on("Remove-One", stayedOut+"DONE\n")
+		ps.on("$all -contains", "VM=warden-build-aaaaaaaa|present|\n"+
+			"VM=warden-relay-aaaaaaaa|absent|\nDONE\n")
+		n, err := d.Clean(ctx, req)
+		msg, fix := fixable(t, err)
+		if n != 0 || msg != "not cleaned: build aaaaaaaa" || fix != stayedFix+"; "+again {
+			t.Errorf("clean: %d, %s / %s", n, msg, fix)
+		}
+		if !strings.Contains(w.String(), "\n    -> "+stayedFix+"\n") {
+			t.Errorf("the build's line:\n%s", w.String())
+		}
+	})
+	t.Run("a build whose only fix is clean", func(t *testing.T) {
+		d, ps, req, w := cleanHost(t, "warden-build-aaaaaaaa\n", "aaaaaaaa")
+		ps.on("Remove-One", gone("removed", "aaaaaaaa"))
+		ps.on("$all -contains", gone("present", "aaaaaaaa"))
+		n, err := d.Clean(ctx, req)
+		msg, fix := fixable(t, err)
+		if n != 0 || msg != "not cleaned: build aaaaaaaa" ||
+			fix != "run warden clean --driver hyperv again" {
+			t.Errorf("clean: %d, %s / %s", n, msg, fix)
+		}
+		if !strings.Contains(w.String(), "\n    -> run warden clean --driver hyperv "+
+			"again; run warden clean --driver hyperv again\n") {
+			t.Errorf("the build's line:\n%s", w.String())
+		}
+	})
+	t.Run("several builds with mixed fixes", func(t *testing.T) {
+		// aaaaaaaa's VM stayed, bbbbbbbb's VMs appeared after the removal,
+		// cccccccc leaves a switch warden-cccccccc-nat, and dddddddd, found
+		// by its VMs alone, leaves one too.
+		d, ps, req, _ := cleanHost(t, "warden-build-aaaaaaaa\nwarden-build-bbbbbbbb\n"+
+			"warden-build-dddddddd\n", "aaaaaaaa", "bbbbbbbb", "cccccccc")
+		ps.on("Remove-One", stayedOut+strings.TrimSuffix(gone("removed", "bbbbbbbb"),
+			"DONE\n")+withNat("cccccccc", "dddddddd"))
+		ps.on("$all -contains", "VM=warden-build-aaaaaaaa|present|\n"+
+			"VM=warden-relay-aaaaaaaa|absent|\n"+strings.TrimSuffix(gone("present",
+			"bbbbbbbb"), "DONE\n")+gone("absent", "cccccccc", "dddddddd"))
+		n, err := d.Clean(ctx, req)
+		msg, fix := fixable(t, err)
+		want := stayedFix + "; " + natFix("cccccccc") + "; " + natFix("dddddddd") +
+			"; " + again
+		if n != 0 || msg != "not cleaned: build aaaaaaaa, build bbbbbbbb, build "+
+			"cccccccc, build dddddddd" || fix != want {
+			t.Errorf("clean: %d, %s / %s", n, msg, fix)
+		}
+	})
 	t.Run("a build whose lock could not be checked", func(t *testing.T) {
 		d, _, req, _ := cleanHost(t, "warden-build-aaaaaaaa\n")
 		if err := os.MkdirAll(filepath.Join(driver.LockDir(),
@@ -834,7 +891,8 @@ func TestCleanFixEnding(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, err := d.Clean(ctx, req)
-		if msg, fix := fixable(t, err); msg != "not cleaned: build aaaaaaaa" || fix != again {
+		if msg, fix := fixable(t, err); msg != "not cleaned: build aaaaaaaa" ||
+			fix != "run warden clean --driver hyperv again" {
 			t.Errorf("%s / %s", msg, fix)
 		}
 	})
