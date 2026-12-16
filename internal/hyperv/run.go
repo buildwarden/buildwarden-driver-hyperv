@@ -197,7 +197,7 @@ func (d *Driver) startRelay(ctx context.Context, b *build, nw network) (netip.Ad
 		return netip.Addr{}, err
 	}
 	defer unlock()
-	alloc, err := allocateRelay(ctx, d.prov, nw.prefix, nw.hostIP,
+	alloc, err := allocateRelay(ctx, d.prov, nw.nat, nw.prefix, nw.hostIP,
 		protocol.BuildSwitch(b.id))
 	if err != nil {
 		return netip.Addr{}, err

@@ -26,9 +26,25 @@ func checkNATOverlap(natName string, nat netip.Prefix, link buildlink.Link) erro
 	}
 	return driver.Fixable(
 		"set [vm] build_link in warden.toml (or pass --build-link) to a /30 outside "+
-			nat.String()+", or move the NAT with `warden setup --driver hyperv "+
-			"--nat-prefix <prefix>` from an elevated shell",
+			nat.String()+", or put the NAT on another prefix: "+
+			otherPrefixFix(natName, "<prefix>"),
 		"%s overlaps the build link %s", which, link)
+}
+
+// otherPrefixFix is how builds get a NAT on another prefix: setup makes a
+// durable network there, with the flags setup requires, and the network is
+// configured. A host has one NAT, so the one it has is removed first: nat
+// is its name, "" when the host has none. prefix is how the command names
+// the new prefix.
+func otherPrefixFix(nat, prefix string) string {
+	fix := "run `warden setup --driver hyperv --network <name> --nat-prefix " + prefix +
+		" --host-ip <an address in that prefix>` from an elevated shell and set " +
+		`[driver.hyperv] network = "<name>" (or pass --network <name>)`
+	if nat == "" {
+		return fix
+	}
+	return "once nothing uses the NAT " + nat + ", remove it from an elevated shell " +
+		"(Remove-NetNat -Name " + nat + "; Remove-VMSwitch -Name " + nat + "), then " + fix
 }
 
 // vmDNSFix is the remedy every host-resolver refusal also names.

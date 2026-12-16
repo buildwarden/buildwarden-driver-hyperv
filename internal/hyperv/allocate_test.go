@@ -45,13 +45,13 @@ func TestAllocRelayIP(t *testing.T) {
 		}, "192.168.240.2"},
 	}
 	for _, tt := range tests {
-		got, err := allocRelayIP(pfx, host, tt.notes)
+		got, err := allocRelayIP("dev-nat", pfx, host, tt.notes)
 		if err != nil || got != netip.MustParseAddr(tt.want) {
 			t.Errorf("%s: got %v, %v; want %s", tt.name, got, err, tt.want)
 		}
 	}
 	// The host not at .1: the network address is never taken.
-	got, err := allocRelayIP(netip.MustParsePrefix("10.200.0.0/24"),
+	got, err := allocRelayIP("dev-nat", netip.MustParsePrefix("10.200.0.0/24"),
 		netip.MustParseAddr("10.200.0.9"), nil)
 	if err != nil || got != netip.MustParseAddr("10.200.0.1") {
 		t.Errorf("host at .9: got %v, %v", got, err)
@@ -64,12 +64,12 @@ func TestAllocRelayIP(t *testing.T) {
 func TestAllocRelayIPFull(t *testing.T) {
 	pfx := netip.MustParsePrefix("10.200.0.0/30")
 	host := netip.MustParseAddr("10.200.0.1")
-	got, err := allocRelayIP(pfx, host, nil)
+	got, err := allocRelayIP("dev-nat", pfx, host, nil)
 	if err != nil || got != netip.MustParseAddr("10.200.0.2") {
 		t.Fatalf("got %v, %v", got, err)
 	}
 	notes := map[string]string{"warden-relay-held": relayNotes(got, "warden-held")}
-	_, err = allocRelayIP(pfx, host, notes)
+	_, err = allocRelayIP("dev-nat", pfx, host, notes)
 	var fe *driver.FixableError
 	if !errors.As(err, &fe) || !strings.Contains(fe.Msg, "warden-relay-held (10.200.0.2)") ||
 		!strings.Contains(fe.Fix, "warden clean --driver hyperv") ||
@@ -86,13 +86,13 @@ func TestAllocateRelay(t *testing.T) {
 	host := netip.MustParseAddr("192.168.240.1")
 	fp := &fakeProv{notes: map[string]string{"warden-relay-z": relayNotes(
 		netip.MustParseAddr("192.168.240.2"), "warden-0a1b2c3d")}}
-	got, err := allocateRelay(ctx, fp, pfx, host, "warden-abc")
+	got, err := allocateRelay(ctx, fp, "dev-nat", pfx, host, "warden-abc")
 	if err != nil || got.IP != netip.MustParseAddr("192.168.240.3") ||
 		got.BuildSwitch != "warden-abc" {
 		t.Errorf("got %+v, %v", got, err)
 	}
 	v6 := netip.MustParsePrefix("fd00::/64")
-	if _, err := allocateRelay(ctx, fp, v6, host, "warden-abc"); err == nil {
+	if _, err := allocateRelay(ctx, fp, "dev-nat", v6, host, "warden-abc"); err == nil {
 		t.Error("an IPv6 prefix was accepted")
 	}
 }

@@ -50,8 +50,8 @@ func parseRelayNote(notes string) (ip netip.Addr, buildSwitch string) {
 // allocRelayIP is the lowest host address of prefix that is not its network
 // or broadcast address, the host's address on the NAT, or recorded in a relay
 // VM's Notes. A prefix with none free is a fixable error naming the VMs that
-// hold its addresses.
-func allocRelayIP(prefix netip.Prefix, hostIP netip.Addr,
+// hold its addresses; nat is the NAT's name, for the fix.
+func allocRelayIP(nat string, prefix netip.Prefix, hostIP netip.Addr,
 	notes map[string]string) (netip.Addr, error) {
 	prefix = prefix.Masked()
 	taken := map[netip.Addr]bool{hostIP: true}
@@ -80,8 +80,8 @@ func allocRelayIP(prefix netip.Prefix, hostIP netip.Addr,
 	return netip.Addr{}, driver.Fixable(
 		"wait for a running build to finish, remove VMs kept with --keep-vms "+
 			"or left by a killed warden with `warden clean --driver hyperv`, or "+
-			"run `warden setup --driver hyperv --nat-prefix <a larger prefix>` "+
-			"from an elevated shell",
+			"put the NAT on a larger prefix: "+
+			otherPrefixFix(nat, "<a larger prefix>"),
 		"the NAT prefix %s has no free address for this build's relay "+
 			"(host %s; relay VMs holding addresses: %s)", prefix, hostIP, held)
 }
@@ -96,8 +96,8 @@ type relayAllocation struct {
 // allocateRelay reads the relay VMs' Notes and picks the relay's address on
 // the NAT for the build's switch. The caller holds networkLock until the
 // relay VM exists.
-func allocateRelay(ctx context.Context, prov Provisioner, prefix netip.Prefix,
-	hostIP netip.Addr, buildSwitch string) (relayAllocation, error) {
+func allocateRelay(ctx context.Context, prov Provisioner, nat string,
+	prefix netip.Prefix, hostIP netip.Addr, buildSwitch string) (relayAllocation, error) {
 	if !prefix.Addr().Is4() {
 		return relayAllocation{}, fmt.Errorf("relay allocation: NAT prefix %v is not IPv4",
 			prefix)
@@ -106,7 +106,7 @@ func allocateRelay(ctx context.Context, prov Provisioner, prefix netip.Prefix,
 	if err != nil {
 		return relayAllocation{}, err
 	}
-	ip, err := allocRelayIP(prefix, hostIP, notes)
+	ip, err := allocRelayIP(nat, prefix, hostIP, notes)
 	if err != nil {
 		return relayAllocation{}, err
 	}
