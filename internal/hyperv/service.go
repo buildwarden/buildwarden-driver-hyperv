@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"sync/atomic"
 	"time"
 
 	"github.com/buildwarden/buildwarden/driver"
 
-	"github.com/buildwarden/buildwarden-driver-hyperv/internal/service/client"
 	"github.com/buildwarden/buildwarden-driver-hyperv/internal/service/protocol"
 )
 
@@ -50,11 +50,16 @@ type tagged struct {
 
 func (t tagged) Unwrap() []error { return []error{t.error, t.tag} }
 
-// askError is a request the service did not answer.
+// askError is a request the service did not answer, or answered with
+// something that is not a response of this protocol.
 type askError struct {
 	err error
 	// sent is false when the dial failed: nothing reached the service.
 	sent bool
+	// answered is true when a line came back and is not a response of
+	// this protocol: one longer than a response may be, or one that does
+	// not decode.
+	answered bool
 	// waited is true when the driver's own wait passed.
 	waited bool
 	wait   time.Duration
@@ -65,7 +70,9 @@ func (e *askError) Unwrap() error { return e.err }
 
 // ask sends one request and returns the service's response. It waits
 // protocol.ConnectWait to connect, then wait for the answer, and closes the
-// connection when ctx ends or the wait passes; it never asks twice.
+// connection when ctx ends or the wait passes; it never asks twice. It
+// makes the round trip's steps itself, so its error says which one failed:
+// the request is not checked, and the response is decoded strictly.
 func (d *Driver) ask(ctx context.Context, req protocol.Request,
 	wait time.Duration) (protocol.Response, error) {
 	req.Version = protocol.Version
@@ -78,7 +85,7 @@ func (d *Driver) ask(ctx context.Context, req protocol.Request,
 	// The wait is the driver's clock's; when it passes, or ctx ends, the
 	// connection is closed and the request is not known to have been served.
 	var waited atomic.Bool
-	answered := make(chan struct{})
+	done := make(chan struct{})
 	passed := d.after(wait)
 	go func() {
 		select {
@@ -87,17 +94,40 @@ func (d *Driver) ask(ctx context.Context, req protocol.Request,
 			_ = conn.Close()
 		case <-ctx.Done():
 			_ = conn.Close()
-		case <-answered:
+		case <-done:
 		}
 	}()
-	resp, err := client.RoundTrip(conn, req)
-	close(answered)
+	resp, answered, err := roundTrip(conn, req)
+	close(done)
 	_ = conn.Close()
 	if err != nil {
-		return protocol.Response{}, &askError{err: err, sent: true,
+		return protocol.Response{}, &askError{err: err, sent: true, answered: answered,
 			waited: ctx.Err() == nil && waited.Load(), wait: wait}
 	}
 	return resp, nil
+}
+
+// roundTrip writes req to conn as one line and reads and decodes the one
+// response. answered reports, with an error, that a line came back: the
+// error is then about the answer, not about the lack of one.
+func roundTrip(conn io.ReadWriter, req protocol.Request) (resp protocol.Response,
+	answered bool, err error) {
+	line, err := protocol.EncodeRequest(req)
+	if err != nil {
+		return protocol.Response{}, false, err
+	}
+	if _, err := conn.Write(line); err != nil {
+		return protocol.Response{}, false, fmt.Errorf("write the request: %w", err)
+	}
+	answer, err := protocol.ReadLine(conn, protocol.MaxResponseBytes)
+	if errors.Is(err, protocol.ErrTooLarge) {
+		return protocol.Response{}, true, fmt.Errorf("read the response: %w", err)
+	}
+	if err != nil {
+		return protocol.Response{}, false, fmt.Errorf("read the response: %w", err)
+	}
+	resp, err = protocol.DecodeResponse(answer)
+	return resp, err != nil, err
 }
 
 // The states of the service a driver can tell apart without reading a

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -266,6 +267,64 @@ func TestRunCancelledDuringEnsure(t *testing.T) {
 		"ping,ensure_network,teardown_network" || ps.count("Remove-One") != 1 ||
 		prov.createRelay.Load() != 0 {
 		t.Errorf("asked %s; removal starts %d", ops, ps.count("Remove-One"))
+	}
+}
+
+// TestEnsureStepFails: the fix of an ensure_network with no response says
+// which step of the round trip failed. A request that could not be written
+// and a connection that closed with no answer are a service to check; a
+// line that came back and is not a response of protocol 3, or is longer
+// than one may be, is a service of another version, with the reinstall
+// fix. Each is followed by the build's one teardown_network.
+func TestEnsureStepFails(t *testing.T) {
+	const check = "check the service (Get-Service BuildWardenHyperVService; " +
+		"Application event log), then build again"
+	const reinstall = "install the warden-hyperv-service.exe that matches this " +
+		"driver: from an elevated shell, warden-hyperv-service.exe uninstall, then " +
+		"install with that file"
+	const noAnswer = "the Hyper-V network service did not answer for the network of " +
+		"build " + testID + ": "
+	const notRead = "the Hyper-V network service's answer for the network of build " +
+		testID + " is not one this driver reads: "
+	read := func(server net.Conn) {
+		_, _ = protocol.ReadLine(server, protocol.MaxRequestBytes)
+	}
+	for _, c := range []struct {
+		name     string
+		serve    func(server net.Conn)
+		msg, fix string
+	}{
+		{"the write fails", func(net.Conn) {}, noAnswer + "write the request: ", check},
+		{"no answer is read", read, noAnswer + "read the response: ", check},
+		{"the answer does not decode", func(server net.Conn) {
+			read(server)
+			_, _ = server.Write([]byte(`{"version":3,"ok":true,"more":1}` + "\n"))
+		}, notRead + "the response is not protocol 3: ", reinstall},
+		{"the answer is longer than a response", func(server net.Conn) {
+			read(server)
+			_, _ = server.Write(bytes.Repeat([]byte("a"), protocol.MaxResponseBytes+1))
+		}, notRead + "read the response: ", reinstall},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			d, ps, prov, start := runDriver(t)
+			// The build's first request is its ping, its second ensure_network.
+			serviceOf(d).serve = func(dial int, server net.Conn) bool {
+				if dial == 2 {
+					c.serve(server)
+				}
+				return dial == 2
+			}
+			_, err := d.Run(context.Background(), start, &fakeHost{})
+			msg, fix := fixable(t, err)
+			if !strings.HasPrefix(msg, c.msg) || fix != c.fix {
+				t.Errorf("%s\n    -> %s", msg, fix)
+			}
+			if ops := strings.Join(serviceOf(d).ops(), ","); ops !=
+				"ping,teardown_network" || ps.count("Remove-One") != 1 ||
+				prov.createRelay.Load() != 0 {
+				t.Errorf("asked %s; removal starts %d", ops, ps.count("Remove-One"))
+			}
+		})
 	}
 }
 

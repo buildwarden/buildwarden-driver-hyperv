@@ -30,6 +30,12 @@ func (d *Driver) ensureNetwork(ctx context.Context, b *build) (network, error) {
 				return network{}, st.err()
 			}
 		}
+		if ae != nil && ae.answered {
+			return network{}, driver.Fixable(serviceReinstallFix,
+				"the Hyper-V network service's answer for the network of build "+
+					"%s is not one this driver reads: %s", b.id,
+				protocol.CleanText(err.Error()))
+		}
 		return network{}, driver.Fixable("check the service (Get-Service "+
 			protocol.ServiceName+"; Application event log), then build again",
 			"the Hyper-V network service did not answer for the network of build "+

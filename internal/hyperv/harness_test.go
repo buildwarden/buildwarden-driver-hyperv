@@ -94,6 +94,9 @@ type fakeService struct {
 	// failDialFrom, when set, refuses that dial and every later one.
 	failDialFrom int
 	dials        int
+	// serve, when set, is given the service's end of each connection and
+	// its dial's number, from 1; when it returns true it has served it.
+	serve func(dial int, server net.Conn) bool
 }
 
 func (f *fakeService) Dial(context.Context) (net.Conn, error) {
@@ -103,6 +106,7 @@ func (f *fakeService) Dial(context.Context) (net.Conn, error) {
 	f.mu.Lock()
 	f.dials++
 	refused := f.failDialFrom > 0 && f.dials >= f.failDialFrom
+	dial := f.dials
 	f.mu.Unlock()
 	if refused {
 		return nil, errors.New("the pipe did not open")
@@ -110,6 +114,9 @@ func (f *fakeService) Dial(context.Context) (net.Conn, error) {
 	client, server := net.Pipe()
 	go func() {
 		defer func() { _ = server.Close() }()
+		if f.serve != nil && f.serve(dial, server) {
+			return
+		}
 		line, err := protocol.ReadLine(server, protocol.MaxRequestBytes)
 		if err != nil {
 			return
