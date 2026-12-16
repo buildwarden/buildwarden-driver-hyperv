@@ -79,7 +79,14 @@ if [ "$mode" = --tools ]; then
 	exit 1
 fi
 
-version="$(cd "$repo" && go list -m -f '{{.Version}}' "$core")"
+# The pin, as go.mod's one require line for core states it (module-check.sh
+# holds that there is one, and no replace).
+version="$(awk -v core="$core" '$1 == core { print $2 } $1 == "require" && $2 == core { print $3 }' \
+	"$repo/go.mod")"
+if [ -z "$version" ]; then
+	echo "tools/relay-disk: go.mod names no version of $core" >&2
+	exit 1
+fi
 recipe="$(cat "$here/build-uki.sh" "$here/build-vhdx.sh" "$here/init" "$here/inputs.lock" |
 	sha256sum | cut -d' ' -f1)"
 stamp="core=$version recipe=$recipe"

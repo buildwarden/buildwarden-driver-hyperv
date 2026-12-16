@@ -67,14 +67,13 @@ EOF
 chmod +x "$work/bin/curl"
 export FIX="$work/fix"
 export PATH="$work/bin:$PATH"
-export GOFLAGS=-mod=mod GOPROXY=off
 
 # A copy of the recipe in a repository of its own, with stub build scripts
 # and a Makefile whose relay target writes a file.
 new_repo() {
 	r="$work/$1"
 	mkdir -p "$r/tools/relay-disk"
-	cp "$repo/go.mod" "$repo/go.sum" "$r/"
+	cp "$repo/go.mod" "$r/"
 	cp "$here/make-disk.sh" "$here/lock-inputs.sh" "$here/build-uki.sh" "$here/init" \
 		"$r/tools/relay-disk/"
 	printf 'relay:\n\tmkdir -p tools/relay-disk/.cache\n\techo relay >tools/relay-disk/.cache/warden-relay\n' \
