@@ -351,6 +351,36 @@ func TestRunNetwork(t *testing.T) {
 			t.Errorf("asked %s; relay VMs %d", ops, prov.createRelay.Load())
 		}
 	})
+	t.Run("refused and the switch not read gone", func(t *testing.T) {
+		d, _, _, start := runDriver(t)
+		d.link = &fakeService{answer: func(req protocol.Request) protocol.Response {
+			code := protocol.CodeHostFailed
+			if req.Op == protocol.OpTeardownNetwork {
+				code = protocol.CodeTimeout
+			}
+			if req.Op == protocol.OpPing {
+				return answering(req)
+			}
+			return protocol.Fail(protocol.Errorf(code, "", "no"))
+		}}
+		_, err := d.Run(ctx, start, &fakeHost{})
+		var fe *driver.FixableError
+		if !errors.As(err, &fe) {
+			t.Fatalf("err = %v", err)
+		}
+		if n := strings.Count(fe.Error(), "; the switch warden-"+testID+" may remain"); n != 1 ||
+			!strings.Contains(fe.Error(), "(host_failed)") ||
+			strings.Contains(fe.Error(), "(timeout)") {
+			t.Errorf("message = %s", fe.Error())
+		}
+		if !strings.HasSuffix(fe.Fix, "; then run warden clean --driver hyperv") {
+			t.Errorf("fix = %s", fe.Fix)
+		}
+		if ops := strings.Join(serviceOf(d).ops(), ","); ops !=
+			"ping,ensure_network,teardown_network" {
+			t.Errorf("asked %s", ops)
+		}
+	})
 	t.Run("refused untouched", func(t *testing.T) {
 		d, ps, _, start := runDriver(t)
 		d.link = &fakeService{answer: func(req protocol.Request) protocol.Response {

@@ -64,6 +64,10 @@ type build struct {
 	// guarantees touched nothing, before any VM: teardown then has only
 	// the work directory to remove, and sends nothing.
 	untouched bool
+	// ensureErr is ensure_network's failure when the service may have
+	// touched something: teardown asks once, and when it does not read the
+	// switch gone, this error says so in place of a second one.
+	ensureErr error
 }
 
 func (b *build) relayVM() string { return relayVMPrefix + b.id }
@@ -115,6 +119,9 @@ func (d *Driver) Run(ctx context.Context, start *driver.Start,
 
 	runErr := d.runBuild(ctx, b, host)
 	kept, downErr := d.teardown(b)
+	if b.ensureErr != nil {
+		runErr = b.ensureErr
+	}
 	switch {
 	case runErr != nil && downErr != nil:
 		return kept, joinFixable([]error{runErr, downErr})
@@ -151,6 +158,9 @@ func (d *Driver) runBuild(ctx context.Context, b *build, host driver.Host) error
 
 	nw, err := d.ensureNetwork(ctx, b)
 	if err != nil {
+		if !b.untouched {
+			b.ensureErr = err
+		}
 		return err
 	}
 	relayIP, err := d.startRelay(ctx, b, nw)
@@ -321,5 +331,21 @@ func (d *Driver) teardown(b *build) (kept []string, err error) {
 	}
 	r := d.removeBuilds(ctx, []string{b.id}, removeOpts{w: io.Discard, root: b.root,
 		switchUntil: until, settle: b.uncertain})[b.id]
+	if b.ensureErr != nil && r.sw != nil {
+		b.ensureErr = switchMayRemain(b.ensureErr, b.id)
+		r.sw = nil
+	}
 	return nil, r.err()
+}
+
+// switchMayRemain is a failed ensure_network's error after a teardown that
+// did not read the build's switch gone.
+func switchMayRemain(err error, id string) error {
+	fix := "run warden clean --driver hyperv"
+	var fe *driver.FixableError
+	if errors.As(err, &fe) && fe.Fix != "" {
+		fix = fe.Fix + "; then " + fix
+	}
+	return driver.Fixable(fix, "%s; the switch %s may remain", err.Error(),
+		protocol.BuildSwitch(id))
 }
