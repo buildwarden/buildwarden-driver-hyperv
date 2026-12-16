@@ -194,10 +194,11 @@ func TestSetupRefusedBeforeAnyRead(t *testing.T) {
 		{"no name", nil, map[string]string{}, "setup makes a durable network, and none " +
 			"was named", "pass --network <name>"},
 		{"--nat-prefix alone", nil, map[string]string{"network": "dev",
-			"nat-prefix": "10.9.0.0/24"}, "--host-ip 192.168.240.1 is not inside " +
-			"--nat-prefix 10.9.0.0/24", "pass --host-ip <an address in that prefix>"},
-		// Given alone it is refused also when the default host address
-		// lies inside it: no address is taken for a prefix that was given.
+			"nat-prefix": "10.9.0.0/24"}, "--nat-prefix 10.9.0.0/24 was given without " +
+			"--host-ip", "pass --host-ip <an address in that prefix>"},
+		// Given alone it is refused the same way when the default host
+		// address lies inside it: no address is taken for a prefix that
+		// was given.
 		{"--nat-prefix alone, around the default host address", nil,
 			map[string]string{"network": "dev", "nat-prefix": "192.168.240.0/24"},
 			"--nat-prefix 192.168.240.0/24 was given without --host-ip",

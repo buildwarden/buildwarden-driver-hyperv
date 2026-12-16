@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -690,11 +691,13 @@ func TestCleanCacheAfterSweep(t *testing.T) {
 		msg, _ := fixable(t, err)
 		// Windows reads a file in the directory's place as a path that is
 		// not there, and the prepare lock, which needs the directory, then
-		// cannot be tried: the cache is kept either way.
+		// cannot be tried: the cache is kept either way. Elsewhere the
+		// listing fails, and that is the reason given.
 		listed := "the cache " + dir + " was kept: the builds' locks could not be listed: "
 		tried := "the cache " + dir + " was kept: the lock " + prepareLockName +
 			" could not be checked: "
-		if n != 0 || !strings.HasPrefix(msg, listed) && !strings.HasPrefix(msg, tried) {
+		if n != 0 || !strings.HasPrefix(msg, listed) &&
+			(runtime.GOOS != "windows" || !strings.HasPrefix(msg, tried)) {
 			t.Errorf("clean: %d, %s\n%s", n, msg, w.String())
 		}
 		if _, err := os.Stat(dir); err != nil {
@@ -750,15 +753,19 @@ func TestCleanFixEnding(t *testing.T) {
 			}
 		})
 	t.Run("a build with a work directory beside it", func(t *testing.T) {
-		d, ps, req, _ := cleanHost(t, "warden-build-aaaaaaaa\n", "cccccccc")
+		d, ps, req, w := cleanHost(t, "warden-build-aaaaaaaa\n", "cccccccc")
 		ps.on("Remove-One", withNat("aaaaaaaa", "cccccccc"))
 		ps.on("$all -contains", gone("absent", "aaaaaaaa", "cccccccc"))
 		n, err := d.Clean(ctx, req)
 		msg, fix := fixable(t, err)
-		want := natFix("aaaaaaaa") + "; " + natFix("cccccccc") +
-			"; then run warden clean --driver hyperv; " + again
+		want := natFix("aaaaaaaa") + "; " + natFix("cccccccc") + "; " + again
 		if n != 0 || msg != "not cleaned: build aaaaaaaa, build cccccccc" || fix != want {
 			t.Errorf("clean: %d, %s / %s", n, msg, fix)
+		}
+		// The build's own line keeps its own fix, which names clean.
+		if !strings.Contains(w.String(), "\n    -> "+natFix("cccccccc")+
+			"; then run warden clean --driver hyperv\n") {
+			t.Errorf("the build's line:\n%s", w.String())
 		}
 	})
 	t.Run("a build whose lock could not be checked", func(t *testing.T) {

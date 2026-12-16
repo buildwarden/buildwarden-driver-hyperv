@@ -74,9 +74,11 @@ func (d *Driver) Clean(ctx context.Context, req *drivercmd.CleanRequest) (int, e
 	if len(notCleaned) > 0 {
 		sort.Strings(notCleaned)
 		// The fixes end by naming clean only when a later clean finds one
-		// of these builds again.
+		// of these builds again, and then name it once: the ending stands
+		// for each build's own step that is clean and nothing else.
 		if again {
-			fixes = append(fixes, "then run warden clean --driver hyperv again")
+			fixes = append(withoutCleanSteps(fixes),
+				"then run warden clean --driver hyperv again")
 		}
 		err := driver.Fixable(strings.Join(fixes, "; "),
 			"not cleaned: build %s", strings.Join(notCleaned, ", build "))
@@ -86,6 +88,26 @@ func (d *Driver) Clean(ctx context.Context, req *drivercmd.CleanRequest) (int, e
 		return cleaned, err
 	}
 	return cleaned, cacheErr
+}
+
+// withoutCleanSteps is the builds' fixes without the steps that are
+// warden clean --driver hyperv and nothing else. A step that names clean
+// beside another command stays.
+func withoutCleanSteps(fixes []string) []string {
+	var out []string
+	for _, fix := range fixes {
+		var steps []string
+		for _, step := range strings.Split(fix, "; ") {
+			bare := strings.TrimSuffix(strings.TrimPrefix(step, "then "), " again")
+			if bare != "run warden clean --driver hyperv" {
+				steps = append(steps, step)
+			}
+		}
+		if len(steps) > 0 {
+			out = append(out, strings.Join(steps, "; "))
+		}
+	}
+	return out
 }
 
 // notCleanedLine is the line and the fix of a build with something left,

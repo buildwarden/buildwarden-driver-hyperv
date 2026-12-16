@@ -79,9 +79,9 @@ func (d *Driver) Setup(ctx context.Context, req *drivercmd.SetupRequest) error {
 }
 
 // setupAddresses reads --nat-prefix and --host-ip: the two defaults fit
-// each other, a host address outside the prefix is refused, and so is a
-// --nat-prefix given alone, whether or not the default host address lies in
-// it. No address is derived from the prefix.
+// each other; a --nat-prefix given alone is refused as that, whether or not
+// the default host address lies in it; a host address outside the prefix
+// is refused. No address is derived from the prefix.
 func setupAddresses(set driver.Settings) (netip.Prefix, netip.Addr, error) {
 	const fix = "pass --host-ip <an address in that prefix>"
 	prefixText, hasPrefix := set.String("nat-prefix")
@@ -104,13 +104,13 @@ func setupAddresses(set driver.Settings) (netip.Prefix, netip.Addr, error) {
 			"--host-ip %q is not an IPv4 address", driver.EscapeOutside(hostText))
 	}
 	prefix = prefix.Masked()
-	if !prefix.Contains(hostIP) || hostIP == prefix.Addr() {
-		return netip.Prefix{}, netip.Addr{}, driver.Fixable(fix,
-			"--host-ip %s is not inside --nat-prefix %s", hostIP, prefix)
-	}
 	if hasPrefix && prefixText != "" && (!hasHost || hostText == "") {
 		return netip.Prefix{}, netip.Addr{}, driver.Fixable(fix,
 			"--nat-prefix %s was given without --host-ip", prefix)
+	}
+	if !prefix.Contains(hostIP) || hostIP == prefix.Addr() {
+		return netip.Prefix{}, netip.Addr{}, driver.Fixable(fix,
+			"--host-ip %s is not inside --nat-prefix %s", hostIP, prefix)
 	}
 	return prefix, hostIP, nil
 }

@@ -633,7 +633,7 @@ func TestSetup(t *testing.T) {
 		{map[string]string{}, "none was named"},
 		{map[string]string{"network": "Bad_Name"}, "is not one the Hyper-V network service takes"},
 		{map[string]string{"network": "dev", "nat-prefix": "10.9.0.0/24"},
-			"--host-ip 192.168.240.1 is not inside --nat-prefix 10.9.0.0/24"},
+			"--nat-prefix 10.9.0.0/24 was given without --host-ip"},
 		{map[string]string{"network": "dev", "nat-prefix": "100.127.255.0/24",
 			"host-ip": "100.127.255.1"}, "overlaps the build link"},
 		{map[string]string{"network": "dev"}, "needs an elevated shell"},
