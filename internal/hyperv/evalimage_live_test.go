@@ -1,8 +1,9 @@
+//go:build live
+
 package hyperv
 
 import (
 	"context"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -10,12 +11,9 @@ import (
 
 // TestLiveDefaultImageResolves checks the registry's default link against
 // Microsoft's real endpoint with a HEAD request only (nothing is downloaded):
-// it must land on a Microsoft host and name a VHDX. Gated on
-// WARDEN_HYPERV_LIVE_FETCH=1 (needs the network); never runs in normal CI.
+// it must land on a Microsoft host and name a VHDX. It needs the network,
+// so it is behind the build tag live: make test-live runs it.
 func TestLiveDefaultImageResolves(t *testing.T) {
-	if os.Getenv("WARDEN_HYPERV_LIVE_FETCH") != "1" {
-		t.Skip("set WARDEN_HYPERV_LIVE_FETCH=1 to resolve the real default image link")
-	}
 	spec, _ := LookupEvalImage(DefaultEvalImage)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
