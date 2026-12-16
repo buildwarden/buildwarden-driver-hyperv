@@ -688,9 +688,17 @@ func TestCleanCacheAfterSweep(t *testing.T) {
 		}
 		n, err := d.Clean(ctx, req)
 		msg, _ := fixable(t, err)
-		if n != 0 || !strings.HasPrefix(msg, "the cache "+dir+" was kept: the builds' "+
-			"locks could not be listed: ") {
+		// Windows reads a file in the directory's place as a path that is
+		// not there, and the prepare lock, which needs the directory, then
+		// cannot be tried: the cache is kept either way.
+		listed := "the cache " + dir + " was kept: the builds' locks could not be listed: "
+		tried := "the cache " + dir + " was kept: the lock " + prepareLockName +
+			" could not be checked: "
+		if n != 0 || !strings.HasPrefix(msg, listed) && !strings.HasPrefix(msg, tried) {
 			t.Errorf("clean: %d, %s\n%s", n, msg, w.String())
+		}
+		if _, err := os.Stat(dir); err != nil {
+			t.Error("the cache was removed with locks that could not be looked at")
 		}
 	})
 }
