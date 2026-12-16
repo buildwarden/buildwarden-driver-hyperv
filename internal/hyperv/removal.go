@@ -60,13 +60,16 @@ type removal struct {
 	// count is what this pass removed: each VM, the switch, each work
 	// directory.
 	count int
-	// vms, sw, nat and late are the objects that stayed, in the order they
-	// are named: the VMs, the switch warden-<id>, a switch warden-<id>-nat,
-	// then a VM that appeared after the removal.
+	// vms, sw, nat and late are the objects that stayed, or are not known,
+	// in the order they are named: the VMs, the switch warden-<id>, a
+	// switch warden-<id>-nat, then a VM that appeared after the removal.
 	vms  []error
 	sw   error
 	nat  error
 	late []error
+	// natAlone is nat for a build no later clean finds: its fix does not
+	// end by naming clean.
+	natAlone error
 	// dirErr is a work directory that could not be removed.
 	dirErr error
 }
@@ -128,14 +131,18 @@ type removeOpts struct {
 
 // removalScript turns off and removes every VM of each name, reads the host
 // again, and reads whether each build has a switch warden-<id>-nat. Only
-// names derived from valid build IDs enter it.
+// names derived from valid build IDs enter it. Each line it prints is what
+// a read of the host found: a read that fails prints "unknown" with the
+// host's text, never "absent".
 func removalScript(ids []string) string {
 	var b strings.Builder
 	b.WriteString(`$ErrorActionPreference = 'Continue'
 if (-not (Get-Command Get-VM -ErrorAction SilentlyContinue)) { 'NOMODULE=1'; '` +
 		psDone + `'; exit }
+function Text($e) { "$e" -replace '[\r\n|]+', ' ' }
 function Remove-One($name) {
-    $vms = @(Get-VM -ErrorAction SilentlyContinue | Where-Object Name -eq $name)
+    try { $vms = @(Get-VM -ErrorAction Stop | Where-Object Name -eq $name) }
+    catch { "VM=$name|unknown|$(Text $_)"; return }
     if ($vms.Count -eq 0) { "VM=$name|absent|"; return }
     $text = ''
     foreach ($vm in $vms) {
@@ -144,19 +151,21 @@ function Remove-One($name) {
             Remove-VM -VM $vm -Force -ErrorAction Stop
         } catch { $text = "$_" }
     }
-    if (@(Get-VM -ErrorAction SilentlyContinue | Where-Object Name -eq $name).Count -eq 0) {
-        "VM=$name|removed|"
-    } else { "VM=$name|present|$($text -replace '[\r\n|]+', ' ')" }
+    try { $left = @(Get-VM -ErrorAction Stop | Where-Object Name -eq $name).Count }
+    catch { "VM=$name|unknown|$(Text $_)"; return }
+    if ($left -eq 0) { "VM=$name|removed|" } else { "VM=$name|present|$(Text $text)" }
+}
+function Read-Nat($name) {
+    try { $n = @(Get-VMSwitch -ErrorAction Stop | Where-Object Name -eq "$name-nat").Count }
+    catch { "NATSWITCH=$name|unknown|$(Text $_)"; return }
+    if ($n -gt 0) { "NATSWITCH=$name|present|" } else { "NATSWITCH=$name|absent|" }
 }
 `)
 	for _, id := range ids {
 		for _, vm := range vmNames(id) {
 			fmt.Fprintf(&b, "Remove-One '%s'\n", vm)
 		}
-		fmt.Fprintf(&b, "if (@(Get-VMSwitch -ErrorAction SilentlyContinue | "+
-			"Where-Object Name -eq '%[1]s-nat').Count -gt 0) "+
-			"{ 'NATSWITCH=%[1]s|present' } else { 'NATSWITCH=%[1]s|absent' }\n",
-			protocol.BuildSwitch(id))
+		fmt.Fprintf(&b, "Read-Nat '%s'\n", protocol.BuildSwitch(id))
 	}
 	b.WriteString("'" + psDone + "'\n")
 	return b.String()
@@ -240,12 +249,13 @@ func (d *Driver) removeBuilds(ctx context.Context, ids []string,
 func (d *Driver) removeVMs(ctx context.Context, ids []string, out map[string]*removal,
 	opt removeOpts) {
 	text, err := d.ps.done(ctx, "the removal of the builds' VMs", opt.removalLimit,
-		removalScript(ids))
+		removalScript(ids), nil)
 	seen := map[string]bool{}
 	if err == nil {
 		err = readRemoval(text, out, seen, opt.w)
 	}
-	// A name the start did not report on is not known, which is stayed.
+	// A name the start did not report on is not known, which is stayed. A
+	// start that failed says so once per VM, and not again for the switch.
 	for _, id := range ids {
 		for _, vm := range vmNames(id) {
 			if !seen[vm] {
@@ -253,22 +263,38 @@ func (d *Driver) removeVMs(ctx context.Context, ids []string, out map[string]*re
 				if err != nil {
 					reason = err.Error()
 				}
-				out[id].vms = append(out[id].vms, driver.Fixable(
-					"run warden clean --driver hyperv",
-					"could not look for the VM %s: %s", vm, reason))
+				out[id].vms = append(out[id].vms, vmNotKnown(vm, reason))
 			}
+		}
+		if err == nil && !seen[protocol.BuildSwitch(id)+"-nat"] {
+			out[id].natLeft(false, "the removal did not report on it")
 		}
 	}
 }
 
-// natSwitchLeft is a switch warden-<id>-nat, which an earlier build left
-// and this driver never makes or removes.
-func natSwitchLeft(id string) error {
-	name := protocol.BuildSwitch(id) + "-nat"
-	return driver.Fixable("from an elevated shell: Remove-NetNat -Name "+name+
-		"; Remove-VMSwitch -Name "+name+" -Force; then run warden clean --driver hyperv",
-		"the switch %s was left by an earlier build and is not this driver's to remove",
-		name)
+// vmNotKnown is the error of a VM the removal could not read.
+func vmNotKnown(vm, reason string) error {
+	return driver.Fixable("run warden clean --driver hyperv",
+		"could not look for the VM %s: %s", vm, protocol.CleanText(reason))
+}
+
+// natLeft records the build's switch warden-<id>-nat, which an earlier
+// build left and this driver never makes or removes: read on the host
+// (present), or not known for the reason the read gave. A switch that is
+// not known is treated as one that stayed.
+func (r *removal) natLeft(present bool, reason string) {
+	name := protocol.BuildSwitch(r.id) + "-nat"
+	msg := "the switch " + name + " was left by an earlier build and is not this " +
+		"driver's to remove"
+	fix := "from an elevated shell: Remove-NetNat -Name " + name +
+		"; Remove-VMSwitch -Name " + name + " -Force"
+	if !present {
+		msg = "could not look for the switch " + name + ", which an earlier build " +
+			"may have left: " + protocol.CleanText(reason)
+		fix = "see whether it is there (Get-VMSwitch -Name " + name + "); if it is, " + fix
+	}
+	r.nat = driver.Fixable(fix+"; then run warden clean --driver hyperv", "%s", msg)
+	r.natAlone = driver.Fixable(fix, "%s", msg)
 }
 
 // secondRead waits the settle out, counted from the end of the removal
@@ -283,7 +309,7 @@ func (d *Driver) secondRead(ctx context.Context, ids []string, out map[string]*r
 		}
 	}
 	text, err := d.ps.done(ctx, "the second read of the builds' VMs", limit,
-		readBackScript(ids))
+		readBackScript(ids), nil)
 	seen := map[string]bool{}
 	for _, kv := range keyValues(text) {
 		f := strings.SplitN(kv[1], "|", 3)
@@ -472,11 +498,17 @@ func readRemoval(text string, out map[string]*removal, seen map[string]bool,
 				r.count++
 			case "present":
 				r.vms = append(r.vms, vmStayed(f[0], f[2]))
+			case "unknown":
+				r.vms = append(r.vms, vmNotKnown(f[0], f[2]))
 			}
-		case kv[0] == "NATSWITCH" && len(f) == 2 && f[1] == "present":
-			id := strings.TrimPrefix(f[0], "warden-")
-			if r := out[id]; r != nil {
-				r.nat = natSwitchLeft(id)
+		case kv[0] == "NATSWITCH" && len(f) == 3:
+			r := out[strings.TrimPrefix(f[0], "warden-")]
+			if r == nil {
+				continue
+			}
+			seen[f[0]+"-nat"] = true
+			if f[1] != "absent" {
+				r.natLeft(f[1] == "present", f[2])
 			}
 		}
 	}

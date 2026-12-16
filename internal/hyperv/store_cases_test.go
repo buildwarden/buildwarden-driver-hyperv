@@ -341,7 +341,7 @@ func TestProvisionerStarts(t *testing.T) {
 	var starts []psStart
 	var scripts []string
 	p := psProvisioner{ps: func(c context.Context, step string, limit time.Duration,
-		script string) (string, error) {
+		script string, _ psValues) (string, error) {
 		if c.Value(key{}) != "the command's" {
 			t.Errorf("%s runs outside the command's context", step)
 		}
@@ -372,12 +372,10 @@ func TestProvisionerStarts(t *testing.T) {
 			!strings.HasSuffix(strings.TrimSpace(scripts[0]), "'DONE'") {
 			t.Errorf("%s: starts %+v", name, starts)
 		}
-		if name == "StopVM" && !strings.Contains(scripts[0], "'it''s'") {
-			t.Errorf("StopVM does not escape the VM's name:\n%s", scripts[0])
-		}
 	}
 	// A script that stopped before its end is an error, whatever it printed.
-	p.ps = func(context.Context, string, time.Duration, string) (string, error) {
+	p.ps = func(context.Context, string, time.Duration, string, psValues) (string,
+		error) {
 		return "warden-build-" + testID + "\n", nil
 	}
 	if _, err := p.ListVMs(ctx, "warden-"); err == nil || !strings.Contains(err.Error(),
@@ -385,7 +383,8 @@ func TestProvisionerStarts(t *testing.T) {
 		t.Errorf("a listing with no done marker: %v", err)
 	}
 	// The segment's start is refused unless it reads the build's own segment.
-	p.ps = func(context.Context, string, time.Duration, string) (string, error) {
+	p.ps = func(context.Context, string, time.Duration, string, psValues) (string,
+		error) {
 		return "SWITCHES=1\nTYPE=External\nDONE\n", nil
 	}
 	if err := p.StartOnSegment(ctx, "warden-build-"+testID, "warden-relay-"+testID,

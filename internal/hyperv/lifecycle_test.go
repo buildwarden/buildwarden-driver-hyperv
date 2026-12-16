@@ -21,7 +21,7 @@ import (
 // removalOut is the removal start's output for testID: each VM's outcome.
 func removalOut(build, relay string) string {
 	return fmt.Sprintf("VM=warden-build-%[1]s|%[2]s|\nVM=warden-relay-%[1]s|%[3]s|\n"+
-		"NATSWITCH=warden-%[1]s|absent\nDONE\n", testID, build, relay)
+		"NATSWITCH=warden-%[1]s|absent|\nDONE\n", testID, build, relay)
 }
 
 // teardownAnswer is a service that answers teardown_network with resp.
@@ -40,7 +40,7 @@ func TestRemovalScript(t *testing.T) {
 	s := removalScript([]string{testID, "zzzzzzzz"})
 	for _, want := range []string{"Remove-One 'warden-build-0a1b2c3d'",
 		"Remove-One 'warden-relay-0a1b2c3d'", "Remove-One 'warden-build-zzzzzzzz'",
-		"Where-Object Name -eq 'warden-0a1b2c3d-nat'", "'DONE'"} {
+		"Read-Nat 'warden-0a1b2c3d'", "Read-Nat 'warden-zzzzzzzz'", "'DONE'"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("the script lacks %q", want)
 		}
@@ -512,7 +512,7 @@ func TestClean(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	ps.on("Get-VM -Name 'warden-*'", "warden-build-aaaaaaaa\nwarden-relay-bbbbbbbb\n"+
+	ps.on(listKey, "warden-build-aaaaaaaa\nwarden-relay-bbbbbbbb\n"+
 		"warden-prepare-20261216t1\nwarden-build-eeeeeeee\nDONE\n")
 	out := ""
 	for _, id := range []string{"aaaaaaaa", "bbbbbbbb", "cccccccc"} {
@@ -521,7 +521,7 @@ func TestClean(t *testing.T) {
 			state = "present"
 		}
 		out += fmt.Sprintf("VM=warden-build-%[1]s|absent|\nVM=warden-relay-%[1]s|%[2]s|\n"+
-			"NATSWITCH=warden-%[1]s|absent\n", id, state)
+			"NATSWITCH=warden-%[1]s|absent|\n", id, state)
 	}
 	ps.on("Remove-One", out+"DONE\n")
 	ps.on("$all -contains", "DONE\n")
@@ -582,22 +582,33 @@ func TestClean(t *testing.T) {
 // clean will find it.
 func TestNotCleanedLine(t *testing.T) {
 	r := &removal{id: testID, sw: driver.Fixable("f", "the switch may remain")}
-	line, _ := notCleanedLine(r, true)
+	line, _, again := notCleanedLine(r, true)
 	if !strings.Contains(line, "; a later warden clean will not find this build: remove "+
 		"the switch with warden-hyperv-service.exe request teardown_network --build-id "+
-		testID) {
-		t.Errorf("line = %s", line)
+		testID) || again {
+		t.Errorf("line = %s; found again: %v", line, again)
 	}
-	r = &removal{id: testID, nat: natSwitchLeft(testID)}
-	line, fix := notCleanedLine(r, true)
-	if !strings.Contains(line, "; nothing else of this build remains, and a later "+
-		"warden clean will not find it") || strings.Contains(fix, "warden clean") {
-		t.Errorf("line = %s\nfix = %s", line, fix)
+	for _, present := range []bool{true, false} {
+		r = &removal{id: testID}
+		r.natLeft(present, "the host's text")
+		line, fix, again := notCleanedLine(r, true)
+		if !strings.Contains(line, "; nothing else of this build remains, and a later "+
+			"warden clean will not find it") || strings.Contains(fix, "warden clean") ||
+			again {
+			t.Errorf("line = %s\nfix = %s\nfound again: %v", line, fix, again)
+		}
+		r = &removal{id: testID}
+		r.natLeft(present, "the host's text")
+		line, fix, again = notCleanedLine(r, false)
+		if strings.Contains(line, "will not find") || !again ||
+			!strings.HasSuffix(fix, "then run warden clean --driver hyperv") {
+			t.Errorf("line = %s\nfix = %s\nfound again: %v", line, fix, again)
+		}
 	}
-	line, fix = notCleanedLine(&removal{id: testID, nat: natSwitchLeft(testID)}, false)
-	if strings.Contains(line, "will not find") ||
-		!strings.HasSuffix(fix, "then run warden clean --driver hyperv") {
-		t.Errorf("line = %s\nfix = %s", line, fix)
+	// A build found by its VMs alone that still has a VM is found again.
+	r = &removal{id: testID, vms: []error{vmStayed("warden-build-"+testID, "x")}}
+	if _, _, again := notCleanedLine(r, true); !again {
+		t.Error("a build with a VM left is not found again")
 	}
 }
 
@@ -661,8 +672,9 @@ func TestSetup(t *testing.T) {
 	}
 	ps.rules = nil
 	made := false
-	d.ps = func(c context.Context, step string, limit time.Duration, s string) (string, error) {
-		_, _ = ps.run(c, step, limit, s)
+	d.ps = func(c context.Context, step string, limit time.Duration, s string,
+		v psValues) (string, error) {
+		_, _ = ps.run(c, step, limit, s, v)
 		switch {
 		case strings.Contains(s, "New-VMSwitch"):
 			made = true

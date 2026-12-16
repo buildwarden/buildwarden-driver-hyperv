@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"golang.org/x/sys/windows"
@@ -26,15 +27,19 @@ func powerShell() (string, error) {
 
 // runPowerShell is the psRunner of a Windows host.
 func runPowerShell(ctx context.Context, step string, limit time.Duration,
-	script string) (string, error) {
+	script string, values psValues) (string, error) {
 	program, err := powerShell()
 	if err != nil {
 		return "", err
 	}
 	bounded, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
+	text, stdin := values.start(script)
 	cmd := exec.CommandContext(bounded, program, "-NoProfile", "-NonInteractive",
-		"-Command", script)
+		"-Command", text)
+	if stdin != "" {
+		cmd.Stdin = strings.NewReader(stdin)
+	}
 	cmd.WaitDelay = psWaitDelay
 	var out, errb bytes.Buffer
 	cmd.Stdout = &out

@@ -88,7 +88,7 @@ if (-not $r) { 'ROUTE=none' } else {
         ForEach-Object { "DNS=$_" }
 }
 '%[4]s'
-`, psEscapeSingle(candidateNAT(network)), protocol.ServiceNAT, member, psDone)
+`, candidateNAT(network), protocol.ServiceNAT, member, psDone)
 }
 
 // parseHostFacts reads the script's lines. Output without the three first
@@ -134,7 +134,7 @@ func parseHostFacts(out string) (hostFacts, error) {
 func (d *Driver) readHost(ctx context.Context, network string,
 	askMember bool) (hostFacts, error) {
 	out, err := d.ps.done(ctx, "the read of this host's Hyper-V state", hostReadLimit,
-		hostReadScript(network, askMember))
+		hostReadScript(network, askMember), nil)
 	if err == nil {
 		var f hostFacts
 		if f, err = parseHostFacts(out); err == nil {

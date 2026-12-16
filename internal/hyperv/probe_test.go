@@ -230,10 +230,10 @@ func TestProbeBranches(t *testing.T) {
 
 // countStarts counts a runner's starts.
 func countStarts(run psRunner, n *int) psRunner {
-	return func(ctx context.Context, step string, limit time.Duration, script string) (string,
-		error) {
+	return func(ctx context.Context, step string, limit time.Duration, script string,
+		values psValues) (string, error) {
 		*n++
-		return run(ctx, step, limit, script)
+		return run(ctx, step, limit, script, values)
 	}
 }
 

@@ -419,7 +419,7 @@ func TestAttachmentScripts(t *testing.T) {
 		OverlayVHDX: `C:\o.vhdx`, BuildSwitchID: testBuildSwitchID,
 		NATSwitchID: testNATSwitchID, COMPipePath: `\\.\pipe\x`, SeedISO: `C:\s.iso`,
 		Notes: "n"}
-	relay, err := relayVMScript(spec)
+	relay, _, err := relayVMScript(spec)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -438,17 +438,17 @@ func TestAttachmentScripts(t *testing.T) {
 		t.Errorf("the relay VM starts before the read-back, or attaches by name:\n%s", relay)
 	}
 	spec.NATSwitchID = "warden-dev-nat"
-	if _, err := relayVMScript(spec); err == nil {
+	if _, _, err := relayVMScript(spec); err == nil {
 		t.Error("a switch Id that is not one entered the relay VM's script")
 	}
 
 	build, relayVM := "warden-build-"+testID, "warden-relay-"+testID
-	segment, err := segmentScript(build, relayVM, testBuildSwitchID)
+	segment, segmentValues, err := segmentScript(build, relayVM, testBuildSwitchID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"Get-VMSwitch -Id '" + testBuildSwitchID + "'",
-		"-eq 'Private'", "Connect-VMNetworkAdapter -VMName '" + build + "' -VMSwitch $sw[0]",
+		"-eq 'Private'", "Connect-VMNetworkAdapter -VMName $buildVM -VMSwitch $sw[0]",
 		"$on.Count -eq 2"} {
 		if !strings.Contains(segment, want) {
 			t.Errorf("the build VM's script lacks %q", want)
@@ -458,7 +458,10 @@ func TestAttachmentScripts(t *testing.T) {
 		strings.Contains(segment, "-SwitchName") {
 		t.Errorf("the build VM starts before its segment is read:\n%s", segment)
 	}
-	if _, err := segmentScript(build, relayVM, "warden-"+testID); err == nil {
+	if strings.Join(segmentValues, ",") != build+","+relayVM {
+		t.Errorf("the build VM's script reads %q", segmentValues)
+	}
+	if _, _, err := segmentScript(build, relayVM, "warden-"+testID); err == nil {
 		t.Error("a switch Id that is not one entered the build VM's script")
 	}
 
@@ -475,6 +478,16 @@ func TestAttachmentScripts(t *testing.T) {
 			build + "\n", "must hold exactly"},
 		{"not started", "SWITCHES=1\nTYPE=Private\nADAPTER=" + build + "\nADAPTER=" +
 			relayVM + "\n", "must hold exactly"},
+		// The count is the verdict's own: a script that started the VM on a
+		// segment with a third adapter, or with one VM twice, is refused.
+		{"a third adapter, started", "SWITCHES=1\nTYPE=Private\nADAPTER=" + build +
+			"\nADAPTER=" + relayVM + "\nADAPTER=other\nSTARTED=1\n",
+			"it holds: " + build + ", " + relayVM + ", other"},
+		{"a third adapter of the relay VM, started", "SWITCHES=1\nTYPE=Private\nADAPTER=" +
+			build + "\nADAPTER=" + relayVM + "\nADAPTER=" + relayVM + "\nSTARTED=1\n",
+			"it holds: " + build + ", " + relayVM + ", " + relayVM},
+		{"only the relay VM, started", "SWITCHES=1\nTYPE=Private\nADAPTER=" + relayVM +
+			"\nSTARTED=1\n", "it holds: " + relayVM},
 	}
 	for _, v := range verdicts {
 		err := segmentVerdict(v.out+"DONE\n", build, relayVM)

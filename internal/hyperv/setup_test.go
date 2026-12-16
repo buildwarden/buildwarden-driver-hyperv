@@ -139,9 +139,9 @@ func TestSetupFlows(t *testing.T) {
 		ps.on("New-VMSwitch", "DONE\n")
 		reads := 0
 		run := d.ps
-		d.ps = func(ctx context.Context, step string, limit time.Duration, s string) (string,
-			error) {
-			out, err := run(ctx, step, limit, s)
+		d.ps = func(ctx context.Context, step string, limit time.Duration, s string,
+			v psValues) (string, error) {
+			out, err := run(ctx, step, limit, s, v)
 			if strings.Contains(s, "SWITCHES=") {
 				reads++
 				if reads == 1 {
@@ -157,6 +157,12 @@ func TestSetupFlows(t *testing.T) {
 		if err != nil || !strings.Contains(out, "dev-nat  (10.9.0.0/24, host 10.9.0.1)  "+
 			"[made]\n") || strings.Contains(out, "Not used by this driver") {
 			t.Errorf("err %v\n%s", err, out)
+		}
+		// Setup's read and its create each have the default limit of a start.
+		for _, s := range ps.starts {
+			if s.limit != 60*time.Second {
+				t.Errorf("%s has %s, want 60s", s.step, s.limit)
+			}
 		}
 		if len(ps.scripts) != 3 || !strings.Contains(ps.scripts[1], "New-VMSwitch -Name "+
 			"'dev-nat' -SwitchType Internal") || ps.count("New-VMSwitch") != 1 {
@@ -190,6 +196,16 @@ func TestSetupRefusedBeforeAnyRead(t *testing.T) {
 		{"--nat-prefix alone", nil, map[string]string{"network": "dev",
 			"nat-prefix": "10.9.0.0/24"}, "--host-ip 192.168.240.1 is not inside " +
 			"--nat-prefix 10.9.0.0/24", "pass --host-ip <an address in that prefix>"},
+		// Given alone it is refused also when the default host address
+		// lies inside it: no address is taken for a prefix that was given.
+		{"--nat-prefix alone, around the default host address", nil,
+			map[string]string{"network": "dev", "nat-prefix": "192.168.240.0/24"},
+			"--nat-prefix 192.168.240.0/24 was given without --host-ip",
+			"pass --host-ip <an address in that prefix>"},
+		{"the default --nat-prefix given alone", nil,
+			map[string]string{"network": "dev", "nat-prefix": DefaultNATPrefix},
+			"--nat-prefix 192.168.240.0/20 was given without --host-ip",
+			"pass --host-ip <an address in that prefix>"},
 		{"--host-ip outside --nat-prefix", nil, map[string]string{"network": "dev",
 			"nat-prefix": "10.9.0.0/24", "host-ip": "10.8.0.1"}, "--host-ip 10.8.0.1 is " +
 			"not inside --nat-prefix 10.9.0.0/24", "pass --host-ip <an address in that " +

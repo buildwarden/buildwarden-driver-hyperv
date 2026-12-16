@@ -2,6 +2,7 @@ package hyperv
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"strings"
@@ -13,10 +14,48 @@ import (
 // psRunner starts PowerShell once with script and returns what it printed.
 // Every start is tied to a context and has a limit: when either ends, the
 // process is stopped. step names the start for the error of one that passed
-// its limit. It is the driver's one way to run PowerShell; tests replace it
+// its limit. values are what the script reads from the start's standard
+// input. It is the driver's one way to run PowerShell; tests replace it
 // with one that records each start.
 type psRunner func(ctx context.Context, step string, limit time.Duration,
-	script string) (string, error)
+	script string, values psValues) (string, error)
+
+// psValues are the values one script reads: a path, a VM's name, a label,
+// anything the driver did not check against a pattern of its own. No value
+// is written into a script's text, quoted or not, so none can end a literal
+// and be read as script. add gives the expression the script reads the value
+// with; the start hands the values to PowerShell on its standard input, one
+// line each, which PowerShell gives a -Command script as $input.
+type psValues []string
+
+// add records value and returns the expression that reads it.
+func (v *psValues) add(value string) string {
+	*v = append(*v, value)
+	return fmt.Sprintf("$wardenValues[%d]", len(*v)-1)
+}
+
+// start is what a start runs and writes for a script with these values: the
+// script after the lines that read the values, and the standard input. Each
+// value travels as base64 of its UTF-8 bytes after the letter v, so the
+// console's code page and an empty value change nothing. A script that
+// does not receive every value stops before its first line.
+func (v psValues) start(script string) (text, stdin string) {
+	if len(v) == 0 {
+		return script, ""
+	}
+	var in strings.Builder
+	for _, value := range v {
+		in.WriteString("v" + base64.StdEncoding.EncodeToString([]byte(value)) + "\n")
+	}
+	return fmt.Sprintf(`$wardenValues = @($input | ForEach-Object { "$_".Trim() } |
+    Where-Object { $_.StartsWith('v') } | ForEach-Object {
+        [System.Text.Encoding]::UTF8.GetString(
+            [System.Convert]::FromBase64String($_.Substring(1))) })
+if ($wardenValues.Count -ne %d) {
+    throw "the script received $($wardenValues.Count) of its %d values"
+}
+`, len(v), len(v)) + script, in.String()
+}
 
 // The limits of the PowerShell starts. Each is a constant of the driver.
 const (
@@ -94,8 +133,8 @@ func psDoneCheck(out string) error {
 // done runs a script that prints psDone last: a start that exits 0 without
 // it stopped early, and that is an error too.
 func (run psRunner) done(ctx context.Context, step string, limit time.Duration,
-	script string) (string, error) {
-	out, err := run(ctx, step, limit, script)
+	script string, values psValues) (string, error) {
+	out, err := run(ctx, step, limit, script, values)
 	if err != nil {
 		return out, err
 	}

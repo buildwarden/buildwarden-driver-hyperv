@@ -17,6 +17,7 @@ func errNotWindows() error {
 }
 
 // runPowerShell has no PowerShell to start off Windows.
-func runPowerShell(context.Context, string, time.Duration, string) (string, error) {
+func runPowerShell(context.Context, string, time.Duration, string,
+	psValues) (string, error) {
 	return "", errNotWindows()
 }

@@ -372,7 +372,7 @@ func cleanHost(t *testing.T, vms string, dirs ...string) (*Driver, *fakePS,
 	d := testDriver(t)
 	d.settle = 0
 	ps := withPS(d)
-	ps.on("Get-VM -Name 'warden-*'", vms+"DONE\n")
+	ps.on(listKey, vms+"DONE\n")
 	root := t.TempDir()
 	for _, id := range dirs {
 		if err := os.MkdirAll(filepath.Join(root, workDirPrefix(id)+"1"), 0o755); err != nil {
@@ -392,7 +392,7 @@ func gone(state string, ids ...string) string {
 	out := ""
 	for _, id := range ids {
 		out += fmt.Sprintf("VM=warden-build-%[1]s|%[2]s|\nVM=warden-relay-%[1]s|%[2]s|\n"+
-			"NATSWITCH=warden-%[1]s|absent\n", id, state)
+			"NATSWITCH=warden-%[1]s|absent|\n", id, state)
 	}
 	return out + "DONE\n"
 }
@@ -471,7 +471,7 @@ func TestCleanCases(t *testing.T) {
 	})
 	t.Run("a listing that fails", func(t *testing.T) {
 		d, ps, req, _ := cleanHost(t, "", "cccccccc")
-		ps.rules = []psRule{{key: "Get-VM -Name", err: errors.New("no Hyper-V")}}
+		ps.rules = []psRule{{key: listKey, err: errors.New("no Hyper-V")}}
 		n, err := d.Clean(ctx, req)
 		msg, fix := fixable(t, err)
 		if n != 0 || msg != "could not list this host's VMs: no Hyper-V" || fix == "" ||
@@ -618,5 +618,198 @@ func TestCleanCache(t *testing.T) {
 				t.Error("a kept cache lost a file")
 			}
 		})
+	}
+}
+
+// TestCleanCacheAfterSweep: the locks of the builds a sweep cleaned are
+// released before the cache is looked at, so a clean that removed a dead
+// build removes the cache in the same command; a build of the sweep that
+// was not cleaned no longer holds the cache by its lock either, only by a
+// disk a VM of it still uses.
+func TestCleanCacheAfterSweep(t *testing.T) {
+	ctx := context.Background()
+	newCache := func(t *testing.T, req *drivercmd.CleanRequest) string {
+		t.Helper()
+		dir, _ := req.Settings.String("cache-dir")
+		if err := os.MkdirAll(filepath.Join(dir, "images"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		req.Cache = true
+		return dir
+	}
+	t.Run("a dead build cleaned", func(t *testing.T) {
+		d, ps, req, w := cleanHost(t, "warden-build-aaaaaaaa\nwarden-relay-aaaaaaaa\n",
+			"aaaaaaaa")
+		dir := newCache(t, req)
+		ps.on("Remove-One", gone("removed", "aaaaaaaa"))
+		ps.on("$all -contains", gone("absent", "aaaaaaaa"))
+		ps.on("DISK=", "DONE\n")
+		n, err := d.Clean(ctx, req)
+		if n != 2 || err != nil {
+			t.Fatalf("clean: %d, %v\n%s", n, err, w.String())
+		}
+		if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) ||
+			strings.Contains(w.String(), "Keeping the cache") {
+			t.Errorf("the cache stayed after a sweep that cleaned a build:\n%s", w.String())
+		}
+		// The build's lock is free once clean has returned.
+		unlock, free, err := driver.TryHostLock(buildLockName("aaaaaaaa"))
+		if err != nil || !free {
+			t.Fatalf("the build's lock after clean: free %v, %v", free, err)
+		}
+		unlock()
+	})
+	t.Run("a build not cleaned, its VM on a disk of the cache", func(t *testing.T) {
+		d, ps, req, w := cleanHost(t, "warden-build-aaaaaaaa\n", "aaaaaaaa")
+		dir := newCache(t, req)
+		ps.on("Remove-One", strings.Replace(gone("removed", "aaaaaaaa"),
+			"VM=warden-build-aaaaaaaa|removed|", "VM=warden-build-aaaaaaaa|present|no", 1))
+		ps.on("$all -contains", gone("absent", "aaaaaaaa"))
+		disk := filepath.Join(dir, "images", "base.vhdx")
+		ps.on("DISK=", "DISK=warden-build-aaaaaaaa|"+disk+"\nDONE\n")
+		n, err := d.Clean(ctx, req)
+		msg, _ := fixable(t, err)
+		if n != 0 || !strings.Contains(msg, "not cleaned: build aaaaaaaa") ||
+			!strings.Contains(msg, "the cache "+dir+" was kept: VM warden-build-aaaaaaaa "+
+				"uses "+disk) {
+			t.Errorf("clean: %d, %s\n%s", n, msg, w.String())
+		}
+	})
+	t.Run("the lock directory cannot be listed", func(t *testing.T) {
+		d, ps, req, w := cleanHost(t, "")
+		dir := newCache(t, req)
+		ps.on("DISK=", "DONE\n")
+		// A file where the lock directory would be.
+		if err := os.MkdirAll(filepath.Dir(driver.LockDir()), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(driver.LockDir(), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		n, err := d.Clean(ctx, req)
+		msg, _ := fixable(t, err)
+		if n != 0 || !strings.HasPrefix(msg, "the cache "+dir+" was kept: the builds' "+
+			"locks could not be listed: ") {
+			t.Errorf("clean: %d, %s\n%s", n, msg, w.String())
+		}
+	})
+}
+
+// TestCleanFixEnding: clean's error ends its fixes with "then run warden
+// clean --driver hyperv again" only when a later clean finds one of the
+// builds it names. A build found by its VMs alone, whose VMs are gone and
+// which leaves a switch, is not found again, and its fix ends at its own
+// commands.
+func TestCleanFixEnding(t *testing.T) {
+	ctx := context.Background()
+	const again = "then run warden clean --driver hyperv again"
+	withNat := func(ids ...string) string {
+		out := gone("removed", ids...)
+		for _, id := range ids {
+			out = strings.Replace(out, "NATSWITCH=warden-"+id+"|absent|",
+				"NATSWITCH=warden-"+id+"|present|", 1)
+		}
+		return out
+	}
+	natFix := func(id string) string {
+		return "from an elevated shell: Remove-NetNat -Name warden-" + id +
+			"-nat; Remove-VMSwitch -Name warden-" + id + "-nat -Force"
+	}
+	t.Run("only a build no later clean finds", func(t *testing.T) {
+		d, ps, req, w := cleanHost(t, "warden-build-aaaaaaaa\n")
+		ps.on("Remove-One", withNat("aaaaaaaa"))
+		ps.on("$all -contains", gone("absent", "aaaaaaaa"))
+		n, err := d.Clean(ctx, req)
+		msg, fix := fixable(t, err)
+		if n != 0 || msg != "not cleaned: build aaaaaaaa" || fix != natFix("aaaaaaaa") {
+			t.Errorf("clean: %d, %s / %s", n, msg, fix)
+		}
+		if !strings.Contains(w.String(), "; nothing else of this build remains, and a "+
+			"later warden clean will not find it\n    -> "+natFix("aaaaaaaa")+"\n") {
+			t.Errorf("the build's line:\n%s", w.String())
+		}
+	})
+	t.Run("the service does not answer for a build found by its VMs alone",
+		func(t *testing.T) {
+			d, ps, req, _ := cleanHost(t, "warden-build-aaaaaaaa\n")
+			ps.on("Remove-One", gone("removed", "aaaaaaaa"))
+			ps.on("$all -contains", gone("absent", "aaaaaaaa"))
+			d.link = &fakeService{dialErr: errors.New("x"), pidErr: errNotRegistered}
+			_, err := d.Clean(ctx, req)
+			if _, fix := fixable(t, err); strings.Contains(fix, again) ||
+				!strings.HasSuffix(fix, "teardown_network --build-id aaaaaaaa") {
+				t.Errorf("fix: %s", fix)
+			}
+		})
+	t.Run("a build with a work directory beside it", func(t *testing.T) {
+		d, ps, req, _ := cleanHost(t, "warden-build-aaaaaaaa\n", "cccccccc")
+		ps.on("Remove-One", withNat("aaaaaaaa", "cccccccc"))
+		ps.on("$all -contains", gone("absent", "aaaaaaaa", "cccccccc"))
+		n, err := d.Clean(ctx, req)
+		msg, fix := fixable(t, err)
+		want := natFix("aaaaaaaa") + "; " + natFix("cccccccc") +
+			"; then run warden clean --driver hyperv; " + again
+		if n != 0 || msg != "not cleaned: build aaaaaaaa, build cccccccc" || fix != want {
+			t.Errorf("clean: %d, %s / %s", n, msg, fix)
+		}
+	})
+	t.Run("a build whose lock could not be checked", func(t *testing.T) {
+		d, _, req, _ := cleanHost(t, "warden-build-aaaaaaaa\n")
+		if err := os.MkdirAll(filepath.Join(driver.LockDir(),
+			buildLockName("aaaaaaaa")+".lock"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		_, err := d.Clean(ctx, req)
+		if msg, fix := fixable(t, err); msg != "not cleaned: build aaaaaaaa" || fix != again {
+			t.Errorf("%s / %s", msg, fix)
+		}
+	})
+}
+
+// TestRemovalNotKnown: a VM or a switch warden-<id>-nat the removal start
+// could not read is not known, which is stayed: the build keeps its work
+// directory and the outcome names the object with the host's text. A start
+// that printed no line for the switch did not read it.
+func TestRemovalNotKnown(t *testing.T) {
+	ctx := context.Background()
+	run := func(t *testing.T, out string) (*removal, string) {
+		t.Helper()
+		d := testDriver(t)
+		withPS(d).on("Remove-One", out)
+		root := t.TempDir()
+		dir := filepath.Join(root, workDirPrefix(testID)+"1")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		r := d.removeBuilds(ctx, []string{testID}, removeOpts{w: io.Discard, root: root})[testID]
+		if _, err := os.Stat(dir); err != nil {
+			t.Error("the work directory was removed with an object not known")
+		}
+		msg, _ := fixable(t, r.err())
+		return r, msg
+	}
+	vms := "VM=warden-build-" + testID + "|removed|\nVM=warden-relay-" + testID
+	_, msg := run(t, vms+"|unknown|Hyper-V was unable to find| a service\n"+
+		"NATSWITCH=warden-"+testID+"|absent|\nDONE\n")
+	if msg != "could not look for the VM warden-relay-"+testID+": Hyper-V was unable to "+
+		"find| a service" {
+		t.Errorf("a VM not known: %s", msg)
+	}
+	r, msg := run(t, vms+"|removed|\nNATSWITCH=warden-"+testID+"|unknown|access denied\n"+
+		"DONE\n")
+	if msg != "could not look for the switch warden-"+testID+"-nat, which an earlier "+
+		"build may have left: access denied" {
+		t.Errorf("a switch not known: %s", msg)
+	}
+	if _, fix := fixable(t, r.nat); fix != "see whether it is there (Get-VMSwitch -Name "+
+		"warden-"+testID+"-nat); if it is, from an elevated shell: Remove-NetNat -Name "+
+		"warden-"+testID+"-nat; Remove-VMSwitch -Name warden-"+testID+"-nat -Force; "+
+		"then run warden clean --driver hyperv" {
+		t.Errorf("its fix: %s", fix)
+	}
+	if _, msg = run(t, vms+"|removed|\nDONE\n"); !strings.Contains(msg, "could not look "+
+		"for the switch warden-"+testID+"-nat") ||
+		!strings.Contains(msg, "the removal did not report on it") {
+		t.Errorf("no line for the switch: %s", msg)
 	}
 }

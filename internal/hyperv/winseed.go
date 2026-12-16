@@ -91,6 +91,19 @@ func (d *Driver) buildPrepareSeed(ctx context.Context, workDir string) (seedISO,
 // DVD a drive letter. The image's stream is saved with a small Add-Type
 // helper.
 func (d *Driver) makeISO(ctx context.Context, seedDir, outISO, label string) error {
+	script, v := isoScript(seedDir, outISO, label)
+	return withISOLock(driver.HostLock, func() error {
+		if _, err := d.ps.done(ctx, "packing the seed image "+outISO, psLimit,
+			script, v); err != nil {
+			return fmt.Errorf("seed image %s: %w", outISO, err)
+		}
+		return nil
+	})
+}
+
+// isoScript is makeISO's script and the three values it reads.
+func isoScript(seedDir, outISO, label string) (string, psValues) {
+	var v psValues
 	script := fmt.Sprintf(`
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @"
@@ -112,17 +125,11 @@ public static class WardenIso {
 "@
 $fsi = New-Object -ComObject IMAPI2FS.MsftFileSystemImage
 $fsi.FileSystemsToCreate = 3   # ISO9660 (1) + Joliet (2)
-$fsi.VolumeName = '%[1]s'
-$fsi.Root.AddTree('%[2]s', $false)
+$fsi.VolumeName = %[1]s
+$fsi.Root.AddTree(%[2]s, $false)
 $result = $fsi.CreateResultImage()
-[WardenIso]::Save($result.ImageStream, '%[3]s')
+[WardenIso]::Save($result.ImageStream, %[3]s)
 '%[4]s'
-`, psEscapeSingle(label), psEscapeSingle(seedDir), psEscapeSingle(outISO), psDone)
-	return withISOLock(driver.HostLock, func() error {
-		if _, err := d.ps.done(ctx, "packing the seed image "+outISO, psLimit,
-			script); err != nil {
-			return fmt.Errorf("seed image %s: %w", outISO, err)
-		}
-		return nil
-	})
+`, v.add(label), v.add(seedDir), v.add(outISO), psDone)
+	return script, v
 }

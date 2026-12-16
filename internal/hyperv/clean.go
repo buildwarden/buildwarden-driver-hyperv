@@ -35,8 +35,10 @@ func (d *Driver) Clean(ctx context.Context, req *drivercmd.CleanRequest) (int, e
 		return 0, err
 	}
 	ids, notCleaned, unlock := selectBuilds(w, req.KeepIDs, byVM, byDir)
-	defer unlock()
+	// A build whose lock could not be checked is found again by a later
+	// clean: it has a VM or a work directory.
 	var fixes []string
+	again := len(notCleaned) > 0
 	results := d.removeBuilds(ctx, ids, removeOpts{w: w, root: root,
 		settleIfRemoved: true, removalLimit: cleanStartLimit,
 		readLimit: cleanStartLimit})
@@ -51,11 +53,16 @@ func (d *Driver) Clean(ctx context.Context, req *drivercmd.CleanRequest) (int, e
 			cleaned++
 			continue
 		}
-		line, fix := notCleanedLine(r, !hasDir[id])
+		line, fix, found := notCleanedLine(r, !hasDir[id])
 		fmt.Fprintln(w, line)
 		notCleaned = append(notCleaned, id)
 		fixes = append(fixes, fix)
+		again = again || found
 	}
+	// The sweep is over: its builds' locks are released before the cache is
+	// looked at, which tries every build lock of the host and would find
+	// this command's own held.
+	unlock()
 	var cacheErr error
 	if req.Cache {
 		removed, err := d.cleanCache(ctx, req, w)
@@ -66,8 +73,12 @@ func (d *Driver) Clean(ctx context.Context, req *drivercmd.CleanRequest) (int, e
 	}
 	if len(notCleaned) > 0 {
 		sort.Strings(notCleaned)
-		err := driver.Fixable(strings.Join(append(fixes,
-			"then run warden clean --driver hyperv again"), "; "),
+		// The fixes end by naming clean only when a later clean finds one
+		// of these builds again.
+		if again {
+			fixes = append(fixes, "then run warden clean --driver hyperv again")
+		}
+		err := driver.Fixable(strings.Join(fixes, "; "),
 			"not cleaned: build %s", strings.Join(notCleaned, ", build "))
 		if cacheErr != nil {
 			return cleaned, joinFixable([]error{err, cacheErr})
@@ -77,17 +88,15 @@ func (d *Driver) Clean(ctx context.Context, req *drivercmd.CleanRequest) (int, e
 	return cleaned, cacheErr
 }
 
-// notCleanedLine is the line and the fix of a build with something left.
-// byVMsAlone is a build with no work directory under the tmpdir: once its
-// VMs are gone no later clean finds it, and its line says so.
-func notCleanedLine(r *removal, byVMsAlone bool) (line, fix string) {
+// notCleanedLine is the line and the fix of a build with something left,
+// and whether a later clean finds the build again. byVMsAlone is a build
+// with no work directory under the tmpdir: once its VMs are gone no later
+// clean finds it, its line says so, and its fix does not end by naming
+// clean.
+func notCleanedLine(r *removal, byVMsAlone bool) (line, fix string, again bool) {
 	alone := byVMsAlone && len(r.vms) == 0 && len(r.late) == 0
 	if alone && r.nat != nil {
-		name := protocol.BuildSwitch(r.id) + "-nat"
-		var fe *driver.FixableError
-		_ = errors.As(r.nat, &fe)
-		r.nat = driver.Fixable("from an elevated shell: Remove-NetNat -Name "+name+
-			"; Remove-VMSwitch -Name "+name+" -Force", "%s", fe.Msg)
+		r.nat = r.natAlone
 	}
 	err := r.err()
 	var fe *driver.FixableError
@@ -102,7 +111,7 @@ func notCleanedLine(r *removal, byVMsAlone bool) (line, fix string) {
 		line += "; nothing else of this build remains, and a later warden clean will " +
 			"not find it"
 	}
-	return line + "\n    -> " + fe.Fix, fe.Fix
+	return line + "\n    -> " + fe.Fix, fe.Fix, !alone
 }
 
 // findBuilds lists the build IDs that have a VM on the host, and those
@@ -110,8 +119,9 @@ func notCleanedLine(r *removal, byVMsAlone bool) (line, fix string) {
 // command's error: nothing is reported clean that was not looked at.
 func (d *Driver) findBuilds(ctx context.Context, root string) (byVM, byDir []string,
 	err error) {
-	out, err := d.ps.done(ctx, "listing the builds' VMs", cleanStartLimit,
-		listVMsScript("warden-"))
+	script, values := listVMsScript("warden-")
+	out, err := d.ps.done(ctx, "listing the builds' VMs", cleanStartLimit, script,
+		values)
 	vms := nonEmptyLines(strings.TrimSuffix(strings.TrimSpace(out), psDone))
 	if err != nil {
 		return nil, nil, driver.Fixable(doctorFix+", then run warden clean --driver "+
@@ -178,9 +188,17 @@ func (d *Driver) cacheInUse(ctx context.Context, req *drivercmd.CleanRequest,
 	if len(req.KeepIDs) > 0 {
 		return "build " + req.KeepIDs[0] + " is running from it"
 	}
-	locks, _ := filepath.Glob(filepath.Join(driver.LockDir(), "hyperv-build-*.lock"))
+	// The lock directory is listed, not matched by a pattern: a directory
+	// that cannot be listed keeps the cache, as a lock that cannot be tried.
+	locks, err := os.ReadDir(driver.LockDir())
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Sprintf("the builds' locks could not be listed: %v", err)
+	}
 	for _, lock := range locks {
-		name := strings.TrimSuffix(filepath.Base(lock), ".lock")
+		name, isLock := strings.CutSuffix(lock.Name(), ".lock")
+		if !isLock || !strings.HasPrefix(name, "hyperv-build-") {
+			continue
+		}
 		unlock, free, err := driver.TryHostLock(name)
 		if err != nil {
 			return fmt.Sprintf("the lock %s could not be checked: %v", name, err)
@@ -199,35 +217,18 @@ func (d *Driver) cacheInUse(ctx context.Context, req *drivercmd.CleanRequest,
 		return "an image prepare is running"
 	}
 	defer unlock()
-	out, err := d.ps.done(ctx, "reading the disks the host's VMs use", psLimit,
-		diskUsersScript)
+	users, err := diskUsers(ctx, d.ps)
 	if err != nil {
 		return fmt.Sprintf("the disks this host's VMs use could not be read: %v", err)
 	}
 	under := strings.ToLower(filepath.Clean(s.dir)) + string(filepath.Separator)
-	for _, kv := range keyValues(out) {
-		vm, disk, ok := strings.Cut(kv[1], "|")
-		if kv[0] == "DISK" && ok &&
-			strings.HasPrefix(strings.ToLower(filepath.Clean(disk)), under) {
-			return "VM " + vm + " uses " + disk
+	for _, u := range users {
+		if strings.HasPrefix(strings.ToLower(filepath.Clean(u.Disk)), under) {
+			return "VM " + u.VM + " uses " + u.Disk
 		}
 	}
 	return ""
 }
-
-// diskUsersScript prints every disk a VM of the host has attached, and each
-// parent of it, with the VM's name.
-const diskUsersScript = `foreach ($vm in @(Get-VM)) {
-  foreach ($d in @(Get-VMHardDiskDrive -VM $vm)) {
-    $p = $d.Path
-    while ($p) {
-      "DISK=$($vm.Name)|$p"
-      $p = (Get-VHD -Path $p -ErrorAction SilentlyContinue).ParentPath
-    }
-  }
-}
-'` + psDone + `'
-`
 
 // dirBuilds lists the build IDs with a work directory under root.
 func dirBuilds(root string) (byDir []string, err error) {

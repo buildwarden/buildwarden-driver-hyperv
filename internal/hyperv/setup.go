@@ -62,7 +62,7 @@ func (d *Driver) Setup(ctx context.Context, req *drivercmd.SetupRequest) error {
 			return otherNAT(name)
 		}
 		if _, err := d.ps.done(ctx, "making the durable network "+network, psLimit,
-			setupCreateScript(nat, prefix, hostIP)); err != nil {
+			setupCreateScript(nat, prefix, hostIP), nil); err != nil {
 			return fmt.Errorf("making the durable network %s: %w", network, err)
 		}
 		if found, err = d.readSetup(ctx, network); err != nil {
@@ -79,8 +79,9 @@ func (d *Driver) Setup(ctx context.Context, req *drivercmd.SetupRequest) error {
 }
 
 // setupAddresses reads --nat-prefix and --host-ip: the two defaults fit
-// each other, and a host address outside the prefix is refused. No address
-// is derived from the prefix.
+// each other, a host address outside the prefix is refused, and so is a
+// --nat-prefix given alone, whether or not the default host address lies in
+// it. No address is derived from the prefix.
 func setupAddresses(set driver.Settings) (netip.Prefix, netip.Addr, error) {
 	const fix = "pass --host-ip <an address in that prefix>"
 	prefixText, hasPrefix := set.String("nat-prefix")
@@ -106,6 +107,10 @@ func setupAddresses(set driver.Settings) (netip.Prefix, netip.Addr, error) {
 	if !prefix.Contains(hostIP) || hostIP == prefix.Addr() {
 		return netip.Prefix{}, netip.Addr{}, driver.Fixable(fix,
 			"--host-ip %s is not inside --nat-prefix %s", hostIP, prefix)
+	}
+	if hasPrefix && prefixText != "" && (!hasHost || hostText == "") {
+		return netip.Prefix{}, netip.Addr{}, driver.Fixable(fix,
+			"--nat-prefix %s was given without --host-ip", prefix)
 	}
 	return prefix, hostIP, nil
 }
@@ -178,8 +183,8 @@ New-NetNat -Name '%[1]s' -InternalIPInterfaceAddressPrefix '%[4]s' | Out-Null
 }
 
 func (d *Driver) readSetup(ctx context.Context, network string) (setupFacts, error) {
-	out, err := d.ps.done(ctx, "the read of this host's networks", hostReadLimit,
-		setupReadScript(network))
+	out, err := d.ps.done(ctx, "the read of this host's networks", psLimit,
+		setupReadScript(network), nil)
 	if err != nil {
 		return setupFacts{}, driver.Fixable(doctorFix,
 			"could not read this host's Hyper-V state: %v", err)

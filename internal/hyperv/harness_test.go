@@ -21,6 +21,8 @@ type fakePS struct {
 	mu      sync.Mutex
 	rules   []psRule
 	scripts []string
+	// values is what each script was given to read, beside scripts.
+	values []psValues
 	// starts is every start's step and limit, beside scripts.
 	starts []psStart
 	// hook, when set, sees each start before it is answered.
@@ -42,13 +44,14 @@ type psRule struct {
 func (f *fakePS) on(key, out string) { f.rules = append(f.rules, psRule{key: key, out: out}) }
 
 func (f *fakePS) run(_ context.Context, step string, limit time.Duration,
-	script string) (string, error) {
+	script string, values psValues) (string, error) {
 	if f.hook != nil {
 		f.hook(step, limit, script)
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.scripts = append(f.scripts, script)
+	f.values = append(f.values, values)
 	f.starts = append(f.starts, psStart{step: step, limit: limit})
 	for _, r := range f.rules {
 		if strings.Contains(script, r.key) {
@@ -70,6 +73,10 @@ func (f *fakePS) count(key string) int {
 	}
 	return n
 }
+
+// listKey is in the script that lists VMs by a prefix of their names, and
+// in no other.
+const listKey = "$_.Name.StartsWith($prefix"
 
 // fakeService plays the network service over an in-memory connection:
 // answer decides each request's response. Every request is recorded.

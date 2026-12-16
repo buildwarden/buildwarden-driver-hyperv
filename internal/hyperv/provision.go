@@ -94,12 +94,28 @@ type RelayVMSpec struct {
 type psProvisioner struct{ ps psRunner }
 
 // ps1 runs a script that must print psDone last, with the default limit.
-func (p psProvisioner) ps1(ctx context.Context, step, script string) (string, error) {
-	out, err := p.ps.done(ctx, step, psLimit, script)
+func (p psProvisioner) ps1(ctx context.Context, step, script string,
+	values psValues) (string, error) {
+	out, err := p.ps.done(ctx, step, psLimit, script, values)
 	if err != nil {
 		return out, fmt.Errorf("%s: %w", step, err)
 	}
 	return out, nil
+}
+
+// psStop makes every error of a script end it, so a start that could not
+// read or change the host exits with that error and is never read as a
+// host with nothing on it.
+const psStop = "$ErrorActionPreference = 'Stop'\n"
+
+// vmsNamed is the expression for every VM of exactly one name, the name
+// read with the expression ref. It lists the host's VMs and filters them:
+// Get-VM -Name fails for a name that is not there, which would make "no
+// such VM" and "the host could not be read" one answer. Under psStop a
+// failed listing ends the script, and an empty result is a VM that is not
+// there.
+func vmsNamed(ref string) string {
+	return "@(Get-VM | Where-Object Name -eq " + ref + ")"
 }
 
 // relayVMScript is the relay VM's one start. The VM boots a differencing
@@ -107,14 +123,15 @@ func (p psProvisioner) ps1(ctx context.Context, step, script string) (string, er
 // UKI carries no Microsoft signature. Its two adapters are connected by
 // switch Id, never by name, and each adapter's switch Id is read back
 // before the VM starts: a mismatch stops the script.
-func relayVMScript(spec RelayVMSpec) (string, error) {
+func relayVMScript(spec RelayVMSpec) (string, psValues, error) {
 	switch {
 	case spec.Name == "" || spec.BootVHDX == "" || spec.OverlayVHDX == "" ||
 		spec.COMPipePath == "" || spec.SeedISO == "" || spec.Notes == "":
-		return "", fmt.Errorf("relay VM %q: an empty field in its description", spec.Name)
+		return "", nil, fmt.Errorf("relay VM %q: an empty field in its description",
+			spec.Name)
 	case !protocol.ValidSwitchID(spec.BuildSwitchID) ||
 		!protocol.ValidSwitchID(spec.NATSwitchID):
-		return "", fmt.Errorf("relay VM %q: a switch Id that is not one", spec.Name)
+		return "", nil, fmt.Errorf("relay VM %q: a switch Id that is not one", spec.Name)
 	}
 	mem, cpus := spec.MemoryMB, spec.CPUs
 	if mem == 0 {
@@ -123,57 +140,57 @@ func relayVMScript(spec RelayVMSpec) (string, error) {
 	if cpus == 0 {
 		cpus = 2
 	}
-	name := psEscapeSingle(spec.Name)
+	var v psValues
 	var b strings.Builder
-	b.WriteString("$ErrorActionPreference='Stop'\n")
+	b.WriteString(psStop)
+	fmt.Fprintf(&b, "$name = %s\n$overlay = %s\n", v.add(spec.Name), v.add(spec.OverlayVHDX))
 	fmt.Fprintf(&b, "$build = @(Get-VMSwitch -Id '%s')\n", spec.BuildSwitchID)
 	fmt.Fprintf(&b, "$nat = @(Get-VMSwitch -Id '%s')\n", spec.NATSwitchID)
 	b.WriteString("if ($build.Count -ne 1 -or $nat.Count -ne 1) " +
 		"{ throw 'a switch the service named is not on the host' }\n")
-	fmt.Fprintf(&b, "New-VHD -Path '%s' -ParentPath '%s' -Differencing | Out-Null\n",
-		psEscapeSingle(spec.OverlayVHDX), psEscapeSingle(spec.BootVHDX))
-	fmt.Fprintf(&b, "New-VM -Name '%s' -Generation 2 -MemoryStartupBytes %dMB "+
-		"-VHDPath '%s' | Out-Null\n", name, mem, psEscapeSingle(spec.OverlayVHDX))
-	fmt.Fprintf(&b, "Set-VM -Name '%s' -AutomaticCheckpointsEnabled $false "+
-		"-CheckpointType Disabled\n", name)
-	fmt.Fprintf(&b, "Set-VMProcessor -VMName '%s' -Count %d\n", name, cpus)
+	fmt.Fprintf(&b, "New-VHD -Path $overlay -ParentPath %s -Differencing | Out-Null\n",
+		v.add(spec.BootVHDX))
+	fmt.Fprintf(&b, "New-VM -Name $name -Generation 2 -MemoryStartupBytes %dMB "+
+		"-VHDPath $overlay | Out-Null\n", mem)
+	b.WriteString("Set-VM -Name $name -AutomaticCheckpointsEnabled $false " +
+		"-CheckpointType Disabled\n")
+	fmt.Fprintf(&b, "Set-VMProcessor -VMName $name -Count %d\n", cpus)
 	// The adapter New-VM added is the build link; the second is the upstream.
-	fmt.Fprintf(&b, "$first = @(Get-VMNetworkAdapter -VMName '%s')[0]\n", name)
+	b.WriteString("$first = @(Get-VMNetworkAdapter -VMName $name)[0]\n")
 	b.WriteString("Connect-VMNetworkAdapter -VMNetworkAdapter $first -VMSwitch $build[0]\n")
-	fmt.Fprintf(&b, "$second = Add-VMNetworkAdapter -VMName '%s' -Passthru\n", name)
+	b.WriteString("$second = Add-VMNetworkAdapter -VMName $name -Passthru\n")
 	b.WriteString("Connect-VMNetworkAdapter -VMNetworkAdapter $second -VMSwitch $nat[0]\n")
-	fmt.Fprintf(&b, "$read = @(Get-VMNetworkAdapter -VMName '%s' | "+
-		"ForEach-Object { ([string]$_.SwitchId).ToLower() })\n", name)
+	b.WriteString("$read = @(Get-VMNetworkAdapter -VMName $name | " +
+		"ForEach-Object { ([string]$_.SwitchId).ToLower() })\n")
 	fmt.Fprintf(&b, "if ($read.Count -ne 2 -or $read[0] -ne '%s' -or $read[1] -ne '%s') "+
 		"{ throw \"the relay VM's adapters read back on $($read -join ', ')\" }\n",
 		spec.BuildSwitchID, spec.NATSwitchID)
-	fmt.Fprintf(&b, "$drive = Get-VMHardDiskDrive -VMName '%s'\n", name)
-	fmt.Fprintf(&b, "Set-VMFirmware -VMName '%s' -EnableSecureBoot Off "+
-		"-FirstBootDevice $drive\n", name)
-	fmt.Fprintf(&b, "Set-VMComPort -VMName '%s' -Number 1 -Path '%s'\n",
-		name, psEscapeSingle(spec.COMPipePath))
-	fmt.Fprintf(&b, "Add-VMDvdDrive -VMName '%s' -Path '%s'\n",
-		name, psEscapeSingle(spec.SeedISO))
-	fmt.Fprintf(&b, "Set-VM -Name '%s' -Notes '%s'\n", name, psEscapeSingle(spec.Notes))
-	fmt.Fprintf(&b, "Start-VM -Name '%s'\n", name)
+	b.WriteString("$drive = Get-VMHardDiskDrive -VMName $name\n")
+	b.WriteString("Set-VMFirmware -VMName $name -EnableSecureBoot Off " +
+		"-FirstBootDevice $drive\n")
+	fmt.Fprintf(&b, "Set-VMComPort -VMName $name -Number 1 -Path %s\n",
+		v.add(spec.COMPipePath))
+	fmt.Fprintf(&b, "Add-VMDvdDrive -VMName $name -Path %s\n", v.add(spec.SeedISO))
+	fmt.Fprintf(&b, "Set-VM -Name $name -Notes %s\n", v.add(spec.Notes))
+	b.WriteString("Start-VM -Name $name\n")
 	fmt.Fprintf(&b, "'%s'\n", psDone)
-	return b.String(), nil
+	return b.String(), v, nil
 }
 
 func (p psProvisioner) CreateRelayVM(ctx context.Context, spec RelayVMSpec) error {
-	script, err := relayVMScript(spec)
+	script, values, err := relayVMScript(spec)
 	if err != nil {
 		return err
 	}
-	_, err = p.ps1(ctx, "creating and starting the relay VM "+spec.Name, script)
+	_, err = p.ps1(ctx, "creating and starting the relay VM "+spec.Name, script, values)
 	return err
 }
 
 // vmScript creates a VM with its disk, seed media and COM1 pipe, with
 // automatic checkpoints off (a checkpoint would add a layer on the overlay).
-func vmScript(spec VMSpec) (string, error) {
+func vmScript(spec VMSpec) (string, psValues, error) {
 	if spec.Name == "" || spec.VHDXPath == "" {
-		return "", fmt.Errorf("VM %q: an empty field in its description", spec.Name)
+		return "", nil, fmt.Errorf("VM %q: an empty field in its description", spec.Name)
 	}
 	gen, mem, cpus := spec.Generation, spec.MemoryMB, spec.CPUs
 	if gen == 0 {
@@ -185,74 +202,76 @@ func vmScript(spec VMSpec) (string, error) {
 	if cpus == 0 {
 		cpus = 2
 	}
-	name := psEscapeSingle(spec.Name)
+	var v psValues
 	var b strings.Builder
-	b.WriteString("$ErrorActionPreference='Stop'\n")
-	fmt.Fprintf(&b, "New-VM -Name '%s' -Generation %d -MemoryStartupBytes %dMB "+
-		"-VHDPath '%s' | Out-Null\n", name, gen, mem, psEscapeSingle(spec.VHDXPath))
+	b.WriteString(psStop)
+	fmt.Fprintf(&b, "$name = %s\n", v.add(spec.Name))
+	fmt.Fprintf(&b, "New-VM -Name $name -Generation %d -MemoryStartupBytes %dMB "+
+		"-VHDPath %s | Out-Null\n", gen, mem, v.add(spec.VHDXPath))
 	if !spec.Adapter {
-		fmt.Fprintf(&b,
-			"Get-VMNetworkAdapter -VMName '%s' | Remove-VMNetworkAdapter\n", name)
+		b.WriteString("Get-VMNetworkAdapter -VMName $name | Remove-VMNetworkAdapter\n")
 	}
-	fmt.Fprintf(&b, "Set-VM -Name '%s' -AutomaticCheckpointsEnabled $false "+
-		"-CheckpointType Disabled\n", name)
-	fmt.Fprintf(&b, "Set-VMProcessor -VMName '%s' -Count %d\n", name, cpus)
+	b.WriteString("Set-VM -Name $name -AutomaticCheckpointsEnabled $false " +
+		"-CheckpointType Disabled\n")
+	fmt.Fprintf(&b, "Set-VMProcessor -VMName $name -Count %d\n", cpus)
 	if spec.SeedVHDX != "" {
-		fmt.Fprintf(&b, "Add-VMHardDiskDrive -VMName '%s' -Path '%s'\n",
-			name, psEscapeSingle(spec.SeedVHDX))
+		fmt.Fprintf(&b, "Add-VMHardDiskDrive -VMName $name -Path %s\n",
+			v.add(spec.SeedVHDX))
 	}
 	if spec.SeedISO != "" {
-		fmt.Fprintf(&b, "Add-VMDvdDrive -VMName '%s' -Path '%s'\n",
-			name, psEscapeSingle(spec.SeedISO))
+		fmt.Fprintf(&b, "Add-VMDvdDrive -VMName $name -Path %s\n", v.add(spec.SeedISO))
 	}
 	if spec.COMPipePath != "" {
-		fmt.Fprintf(&b, "Set-VMComPort -VMName '%s' -Number 1 -Path '%s'\n",
-			name, psEscapeSingle(spec.COMPipePath))
+		fmt.Fprintf(&b, "Set-VMComPort -VMName $name -Number 1 -Path %s\n",
+			v.add(spec.COMPipePath))
 	}
 	if gen == 2 {
-		fmt.Fprintf(&b, "Set-VMFirmware -VMName '%s' -SecureBootTemplate "+
-			"'MicrosoftWindows'\n", name)
+		b.WriteString("Set-VMFirmware -VMName $name -SecureBootTemplate " +
+			"'MicrosoftWindows'\n")
 	}
 	fmt.Fprintf(&b, "'%s'\n", psDone)
-	return b.String(), nil
+	return b.String(), v, nil
 }
 
 func (p psProvisioner) CreateVM(ctx context.Context, spec VMSpec) error {
-	script, err := vmScript(spec)
+	script, values, err := vmScript(spec)
 	if err != nil {
 		return err
 	}
-	_, err = p.ps1(ctx, "creating the VM "+spec.Name, script)
+	_, err = p.ps1(ctx, "creating the VM "+spec.Name, script, values)
 	return err
 }
 
 // segmentScript is the build VM's attach, read and start. It prints what it
 // read, and starts the VM only when the segment is the build's own: one
 // Private switch of that Id, holding the two VMs once each.
-func segmentScript(buildVM, relayVM, switchID string) (string, error) {
+func segmentScript(buildVM, relayVM, switchID string) (string, psValues, error) {
 	if !protocol.ValidSwitchID(switchID) {
-		return "", fmt.Errorf("build VM %q: a switch Id that is not one", buildVM)
+		return "", nil, fmt.Errorf("build VM %q: a switch Id that is not one", buildVM)
 	}
-	return fmt.Sprintf(`$ErrorActionPreference='Stop'
+	var v psValues
+	script := fmt.Sprintf(psStop+`$buildVM = %[1]s
+$relayVM = %[2]s
 $sw = @(Get-VMSwitch -Id '%[3]s' -ErrorAction SilentlyContinue)
 "SWITCHES=$($sw.Count)"
 if ($sw.Count -eq 1) {
     "TYPE=$($sw[0].SwitchType)"
     if ([string]$sw[0].SwitchType -eq 'Private') {
-        Connect-VMNetworkAdapter -VMName '%[1]s' -VMSwitch $sw[0]
+        Connect-VMNetworkAdapter -VMName $buildVM -VMSwitch $sw[0]
         $on = @(Get-VMNetworkAdapter -All |
             Where-Object { ([string]$_.SwitchId).ToLower() -eq '%[3]s' } |
             ForEach-Object { $_.VMName })
         $on | ForEach-Object { "ADAPTER=$_" }
-        $want = @('%[1]s', '%[2]s') | Sort-Object
+        $want = @($buildVM, $relayVM) | Sort-Object
         if (-not (Compare-Object @($on | Sort-Object) $want) -and $on.Count -eq 2) {
-            Start-VM -Name '%[1]s'
+            Start-VM -Name $buildVM
             'STARTED=1'
         }
     }
 }
 '%[4]s'
-`, psEscapeSingle(buildVM), psEscapeSingle(relayVM), switchID, psDone), nil
+`, v.add(buildVM), v.add(relayVM), switchID, psDone)
+	return script, v, nil
 }
 
 // segmentVerdict reads segmentScript's lines: nil only for a started VM on
@@ -303,70 +322,106 @@ func joinOrNone(names []string) string {
 
 func (p psProvisioner) StartOnSegment(ctx context.Context, buildVM, relayVM,
 	switchID string) error {
-	script, err := segmentScript(buildVM, relayVM, switchID)
+	script, values, err := segmentScript(buildVM, relayVM, switchID)
 	if err != nil {
 		return err
 	}
-	out, err := p.ps1(ctx, "attaching and starting the build VM "+buildVM, script)
+	out, err := p.ps1(ctx, "attaching and starting the build VM "+buildVM, script, values)
 	if err != nil {
 		return err
 	}
 	return segmentVerdict(out, buildVM, relayVM)
 }
 
+func startVMScript(name string) (string, psValues) {
+	var v psValues
+	script := fmt.Sprintf(psStop+"Start-VM -Name %s\n'%s'\n", v.add(name), psDone)
+	return script, v
+}
+
 func (p psProvisioner) StartVM(ctx context.Context, name string) error {
-	_, err := p.ps1(ctx, "starting the VM "+name, fmt.Sprintf(
-		"$ErrorActionPreference='Stop'\nStart-VM -Name '%s'\n'%s'\n",
-		psEscapeSingle(name), psDone))
+	script, values := startVMScript(name)
+	_, err := p.ps1(ctx, "starting the VM "+name, script, values)
 	return err
+}
+
+// removeVMScript turns off and removes every VM of the name. A VM that is
+// not there is removed already; a host that cannot be read is an error.
+func removeVMScript(name string) (string, psValues) {
+	var v psValues
+	script := fmt.Sprintf(psStop+`foreach ($vm in %s) {
+    Stop-VM -VM $vm -Force -TurnOff -ErrorAction SilentlyContinue
+    Remove-VM -VM $vm -Force
+}
+'%s'
+`, vmsNamed(v.add(name)), psDone)
+	return script, v
 }
 
 func (p psProvisioner) RemoveVM(ctx context.Context, name string) error {
-	_, err := p.ps1(ctx, "removing the VM "+name, fmt.Sprintf(`
-if (Get-VM -Name '%[1]s' -ErrorAction SilentlyContinue) {
-    Stop-VM -Name '%[1]s' -Force -TurnOff -ErrorAction SilentlyContinue
-    Remove-VM -Name '%[1]s' -Force
-}
-'%[2]s'
-`, psEscapeSingle(name), psDone))
+	script, values := removeVMScript(name)
+	_, err := p.ps1(ctx, "removing the VM "+name, script, values)
 	return err
+}
+
+func diffDiskScript(overlay, base string) (string, psValues) {
+	var v psValues
+	script := fmt.Sprintf(psStop+"New-VHD -Path %s -ParentPath %s -Differencing | Out-Null\n"+
+		"'%s'\n", v.add(overlay), v.add(base), psDone)
+	return script, v
 }
 
 func (p psProvisioner) CreateDiffDisk(ctx context.Context, overlay, base string) error {
-	_, err := p.ps1(ctx, "creating the overlay "+overlay, fmt.Sprintf(
-		"$ErrorActionPreference='Stop'\n"+
-			"New-VHD -Path '%s' -ParentPath '%s' -Differencing | Out-Null\n'%s'\n",
-		psEscapeSingle(overlay), psEscapeSingle(base), psDone))
+	script, values := diffDiskScript(overlay, base)
+	_, err := p.ps1(ctx, "creating the overlay "+overlay, script, values)
 	return err
 }
 
+// vmStateScript prints the state of the VM of the name on a STATE line,
+// with nothing after the "=" when there is no such VM.
+func vmStateScript(name string) (string, psValues) {
+	var v psValues
+	script := fmt.Sprintf(psStop+`$vm = %s
+if ($vm.Count -gt 0) { "STATE=$($vm[0].State)" } else { 'STATE=' }
+'%s'
+`, vmsNamed(v.add(name)), psDone)
+	return script, v
+}
+
+// vmStateOf reads vmStateScript's output. Output with no STATE line is not
+// a VM that is gone: it is a read that cannot be used.
+func vmStateOf(out string) (string, error) {
+	for _, kv := range keyValues(out) {
+		if kv[0] == "STATE" {
+			return kv[1], nil
+		}
+	}
+	return "", fmt.Errorf("the read printed no state: %s", psTail(out))
+}
+
 func (p psProvisioner) VMState(ctx context.Context, name string) (string, error) {
-	out, err := p.ps(ctx, "reading the state of the VM "+name, psLimit, fmt.Sprintf(
-		"$vm = Get-VM -Name '%s' -ErrorAction SilentlyContinue; "+
-			"if ($vm) { [string]$vm.State } else { 'missing' }", psEscapeSingle(name)))
+	script, values := vmStateScript(name)
+	out, err := p.ps.done(ctx, "reading the state of the VM "+name, psLimit, script,
+		values)
 	if err != nil {
 		return "", fmt.Errorf("the state of the VM %s: %w", name, err)
 	}
-	if state := strings.TrimSpace(out); state != "missing" {
-		return state, nil
+	state, err := vmStateOf(out)
+	if err != nil {
+		return "", fmt.Errorf("the state of the VM %s: %w", name, err)
 	}
-	return "", nil
+	return state, nil
 }
 
 // guestWait bounds a read of a guest's key-value items when the caller has
 // no deadline of its own.
 const guestWait = psLimit
 
-func (p psProvisioner) GuestKVP(ctx context.Context, name string) (map[string]string,
-	error) {
-	limit := guestWait
-	if deadline, ok := ctx.Deadline(); ok {
-		limit = time.Until(deadline)
-	}
-	out, err := p.ps(ctx, "reading what the guest of "+name+" published", limit,
-		fmt.Sprintf(`
-$cs = Get-CimInstance -Namespace root\virtualization\v2 -ClassName Msvm_ComputerSystem `+
-			`-Filter "ElementName='%s'"
+func guestKVPScript(name string) (string, psValues) {
+	var v psValues
+	script := fmt.Sprintf(`
+$cs = Get-CimInstance -Namespace root\virtualization\v2 -ClassName Msvm_ComputerSystem |
+  Where-Object ElementName -eq %s
 if (-not $cs) { return }
 $kvp = Get-CimAssociatedInstance -InputObject $cs -ResultClassName Msvm_KvpExchangeComponent
 foreach ($item in $kvp.GuestExchangeItems) {
@@ -374,50 +429,103 @@ foreach ($item in $kvp.GuestExchangeItems) {
   $n = ($x.INSTANCE.PROPERTY | Where-Object NAME -eq 'Name').VALUE
   $d = ($x.INSTANCE.PROPERTY | Where-Object NAME -eq 'Data').VALUE
   "$n=$d"
-}`, psEscapeSingle(name)))
+}`, v.add(name))
+	return script, v
+}
+
+func (p psProvisioner) GuestKVP(ctx context.Context, name string) (map[string]string,
+	error) {
+	limit := guestWait
+	if deadline, ok := ctx.Deadline(); ok {
+		limit = time.Until(deadline)
+	}
+	script, values := guestKVPScript(name)
+	out, err := p.ps(ctx, "reading what the guest of "+name+" published", limit, script,
+		values)
 	if err != nil {
 		return nil, fmt.Errorf("the guest's items of the VM %s: %w", name, err)
 	}
 	return parseKVPLines(out), nil
 }
 
-func (p psProvisioner) DisksInUse(ctx context.Context) ([]string, error) {
-	out, err := p.ps1(ctx, "reading the disks the host's VMs use", `
-foreach ($d in (Get-VM | Get-VMHardDiskDrive)) {
-  $p = $d.Path
-  while ($p) {
-    $p
-    $p = (Get-VHD -Path $p -ErrorAction SilentlyContinue).ParentPath
+// diskUsersScript prints every disk a VM of the host has attached, and each
+// parent of it, with the VM's name. A VM listing or a drive listing that
+// fails ends the script. A parent that cannot be read ends that disk's
+// chain: a disk whose file is gone has no parent to name.
+const diskUsersScript = psStop + `foreach ($vm in @(Get-VM)) {
+  foreach ($d in @(Get-VMHardDiskDrive -VM $vm)) {
+    $p = $d.Path
+    while ($p) {
+      "DISK=$($vm.Name)|$p"
+      $p = (Get-VHD -Path $p -ErrorAction SilentlyContinue).ParentPath
+    }
   }
 }
-'`+psDone+`'
-`)
+'` + psDone + `'
+`
+
+// diskUser is one line of diskUsersScript.
+type diskUser struct{ VM, Disk string }
+
+// diskUsers runs diskUsersScript.
+func diskUsers(ctx context.Context, ps psRunner) ([]diskUser, error) {
+	out, err := ps.done(ctx, "reading the disks the host's VMs use", psLimit,
+		diskUsersScript, nil)
 	if err != nil {
 		return nil, err
 	}
-	return nonEmptyLines(strings.TrimSuffix(strings.TrimSpace(out), psDone)), nil
+	var users []diskUser
+	for _, kv := range keyValues(out) {
+		if vm, disk, ok := strings.Cut(kv[1], "|"); kv[0] == "DISK" && ok {
+			users = append(users, diskUser{VM: vm, Disk: disk})
+		}
+	}
+	return users, nil
 }
 
-// listVMsScript names the VMs whose names start with prefix.
-func listVMsScript(prefix string) string {
-	return fmt.Sprintf("Get-VM -Name '%s*' -ErrorAction SilentlyContinue | "+
-		"ForEach-Object { $_.Name }\n'%s'\n", psEscapeSingle(prefix), psDone)
+func (p psProvisioner) DisksInUse(ctx context.Context) ([]string, error) {
+	users, err := diskUsers(ctx, p.ps)
+	if err != nil {
+		return nil, fmt.Errorf("reading the disks the host's VMs use: %w", err)
+	}
+	disks := make([]string, len(users))
+	for i, u := range users {
+		disks[i] = u.Disk
+	}
+	return disks, nil
+}
+
+// listVMsScript names the VMs whose names start with prefix. A listing
+// that fails ends the script: it is never a host with no such VM.
+func listVMsScript(prefix string) (string, psValues) {
+	var v psValues
+	script := fmt.Sprintf(psStop+"$prefix = %s\n"+
+		"Get-VM | Where-Object { $_.Name.StartsWith($prefix, "+
+		"[System.StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { $_.Name }\n"+
+		"'%s'\n", v.add(prefix), psDone)
+	return script, v
 }
 
 func (p psProvisioner) ListVMs(ctx context.Context, prefix string) ([]string, error) {
-	out, err := p.ps1(ctx, "listing the VMs named "+prefix+"*", listVMsScript(prefix))
+	script, values := listVMsScript(prefix)
+	out, err := p.ps1(ctx, "listing the VMs named "+prefix+"*", script, values)
 	if err != nil {
 		return nil, err
 	}
 	return nonEmptyLines(strings.TrimSuffix(strings.TrimSpace(out), psDone)), nil
 }
 
+// relayNotesScript prints every relay VM's name and Notes; like
+// listVMsScript, it ends on a listing that fails.
+func relayNotesScript() string {
+	return fmt.Sprintf(psStop+"Get-VM | Where-Object { $_.Name.StartsWith('%s', "+
+		"[System.StringComparison]::OrdinalIgnoreCase) } | "+
+		"ForEach-Object { $_.Name + \"`t\" + ($_.Notes -replace '[\\r\\n]+', ' ') }\n"+
+		"'%s'\n", relayVMPrefix, psDone)
+}
+
 func (p psProvisioner) RelayNotes(ctx context.Context) (map[string]string, error) {
-	out, err := p.ps1(ctx, "reading the relay VMs' Notes", fmt.Sprintf(
-		"Get-VM -Name '%s*' -ErrorAction SilentlyContinue | "+
-			"ForEach-Object { $_.Name + \"`t\" + "+
-			"($_.Notes -replace '[\\r\\n]+', ' ') }\n"+
-			"'%s'\n", relayVMPrefix, psDone))
+	out, err := p.ps1(ctx, "reading the relay VMs' Notes", relayNotesScript(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -446,12 +554,20 @@ func nonEmptyLines(s string) []string {
 	return lines
 }
 
-func (p psProvisioner) StopVM(ctx context.Context, name string) error {
-	_, err := p.ps1(ctx, "turning off the VM "+name, fmt.Sprintf(`
-if (Get-VM -Name '%[1]s' -ErrorAction SilentlyContinue) {
-    Stop-VM -Name '%[1]s' -Force -TurnOff
+// stopVMScript turns off every VM of the name. A VM that is not there, or
+// is off already, is left as it is; a host that cannot be read is an error.
+func stopVMScript(name string) (string, psValues) {
+	var v psValues
+	script := fmt.Sprintf(psStop+`foreach ($vm in %s) {
+    Stop-VM -VM $vm -Force -TurnOff -ErrorAction Continue
 }
-'%[2]s'
-`, psEscapeSingle(name), psDone))
+'%s'
+`, vmsNamed(v.add(name)), psDone)
+	return script, v
+}
+
+func (p psProvisioner) StopVM(ctx context.Context, name string) error {
+	script, values := stopVMScript(name)
+	_, err := p.ps1(ctx, "turning off the VM "+name, script, values)
 	return err
 }
