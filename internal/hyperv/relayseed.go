@@ -10,7 +10,7 @@ import (
 
 // The relay seed is the Hyper-V relay VM's boot channel (BOOT-06, RELAY-08):
 // a per-build ISO, volume label RelaySeedLabel, holding one file of
-// warden.<key>=<value> lines that tools/relay-vm/init reads before it
+// warden.<key>=<value> lines that tools/relay-disk/init reads before it
 // configures anything. Gen2 firmware gives the host no per-boot kernel
 // command line, so this is where the relay's pre-claim values reach it, and
 // only those: its own address, prefix and gateway on the NAT, and the claim

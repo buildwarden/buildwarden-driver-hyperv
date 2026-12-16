@@ -180,22 +180,22 @@ func (s store) saveManifest(m *evalManifest) error {
 	return os.Rename(tmp, s.manifestPath())
 }
 
-// resolveActiveEvalImage returns the active build-guest base recorded by a prior
-// fetch, or ("", ...) when none is set. It is the manifest fallback in
-// resolveBuildBaseVHDX.
-func (s store) resolveActive() (path string, isWindows bool, generation int, ok bool) {
+// activeImage returns the build-guest base a prior `warden image prepare
+// --driver hyperv` recorded as active, when the manifest names one and its
+// file is there.
+func (s store) activeImage() (path string, ok bool) {
 	m, err := s.loadManifest()
 	if err != nil || m.Active == "" {
-		return "", false, 0, false
+		return "", false
 	}
 	e, exists := m.Images[m.Active]
 	if !exists {
-		return "", false, 0, false
+		return "", false
 	}
 	if _, err := os.Stat(e.Path); err != nil {
-		return "", false, 0, false
+		return "", false
 	}
-	return e.Path, e.OS == "windows", e.Generation, true
+	return e.Path, true
 }
 
 // FetchEvalImage makes opts' image (or the registry default) the active
@@ -483,13 +483,6 @@ func firstNonEmpty(a, b string) string {
 		return a
 	}
 	return b
-}
-
-// ActiveImage returns the build-guest base pinned as active by a prior
-// `warden image prepare --driver hyperv`, if any.
-func (s store) activeImage() (path string, ok bool) {
-	p, _, _, ok := s.resolveActive()
-	return p, ok
 }
 
 // isLocalImage reports whether source names an existing local file rather

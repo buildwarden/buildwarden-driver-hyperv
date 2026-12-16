@@ -98,12 +98,12 @@ func TestFetchEvalImage_ResolvesAndRecordsProvenance(t *testing.T) {
 	if filepath.Base(path) != "26100.1742_serverdatacentereval.vhdx" {
 		t.Errorf("downloaded to %s, want the resolved file name", path)
 	}
-	p, isWin, gen, ok := s.resolveActive()
-	if !ok || p != path || !isWin || gen != 2 {
-		t.Fatalf("active = %q win=%v gen=%d ok=%v", p, isWin, gen, ok)
-	}
+	p, ok := s.activeImage()
 	m, _ := s.loadManifest()
 	e := m.Images["windows-server-2025"]
+	if !ok || p != path || e.OS != "windows" || e.Generation != 2 {
+		t.Fatalf("active = %q os=%s gen=%d ok=%v", p, e.OS, e.Generation, ok)
+	}
 	if e.Pinned || e.SHA256 != sum256(body) || e.ETag == "" ||
 		!strings.HasSuffix(e.ResolvedURL, "/media/26100.1742_serverdatacentereval.vhdx") ||
 		e.URL != ms.URL+"/fwlink" {
@@ -174,7 +174,7 @@ func TestFetchEvalImage_ExpectedHash(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "verification FAILED") {
 		t.Fatalf("mismatch: err = %v", err)
 	}
-	if _, _, _, ok := s.resolveActive(); ok {
+	if _, ok := s.activeImage(); ok {
 		t.Error("a mismatched download must not become the active base")
 	}
 	if _, err := s.FetchEvalImage(context.Background(), FetchOptions{

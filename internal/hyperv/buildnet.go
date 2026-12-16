@@ -10,22 +10,6 @@ import (
 	"github.com/buildwarden/buildwarden/driver/resolvers"
 )
 
-// buildNetwork is the network a Hyper-V build runs on, decided before any VM:
-// the NAT the relay's upstream NIC attaches to, read back from the host, and
-// either the ephemeral strategy's per-build switch or the durable strategy's
-// slot switches, one of which the allocator picks under the host lock.
-type buildNetwork struct {
-	NAT       string
-	NATPrefix netip.Prefix
-	HostIP    netip.Addr
-	// BuildSwitch is the ephemeral strategy's per-build Private switch; empty
-	// on the durable strategy.
-	BuildSwitch string
-	// Slots are the durable strategy's build switches; empty on the
-	// ephemeral strategy.
-	Slots []string
-}
-
 // checkNATOverlap refuses a build whose NAT prefix overlaps the build link,
 // before any VM boots: the relay's upstream and its build segment would
 // share addresses. natName is the NAT read back from the host, "" when the
@@ -135,26 +119,4 @@ func hostAddrs() ([]netip.Addr, error) {
 		out[i] = p.Addr()
 	}
 	return out, nil
-}
-
-// prepareBuildNetwork runs the checks a build's network takes before any VM:
-// the NAT prefix against the build link, and the relay's resolvers, which it
-// sets into req.DNS for the claim's upstream_dns. natName and nat are the NAT
-// the build got, read back from the host.
-func prepareBuildNetwork(req *driver.BuildRequest, natName string, nat netip.Prefix,
-	hostDNS hostDNSSource) error {
-	link := req.Link()
-	if err := checkNATOverlap(natName, nat, link); err != nil {
-		return err
-	}
-	host, err := hostAddrs()
-	if err != nil {
-		return err
-	}
-	dns, _, err := relayResolvers(hostDNS, host, nat, link, req.DNS)
-	if err != nil {
-		return err
-	}
-	req.DNS = dns
-	return nil
 }
