@@ -19,8 +19,9 @@ native:
     windows-hyperv: [docs/, .github/, README.md, AGENTS.md, CLAUDE.md, LICENSE,
                      loop-profile.yaml]
 triggers:
-  # Wide on purpose: the service is a privileged boundary, specs/ holds its
-  # interface, and the rest decides what make lint and the build do.
-  security: [internal/service/, cmd/warden-hyperv-service/, specs/, .github/,
-             Makefile, .golangci.yml, go.mod, go.sum, loop-profile.yaml]
-  surface: [cmd/warden-hyperv-service/, docs/]
+  # Wide on purpose: the driver's and the service's code (the service is a
+  # privileged boundary), specs/ holds the service's interface, and the rest
+  # decides what make lint and the build do.
+  security: [cmd/, internal/, tools/, specs/, .github/, Makefile,
+             .golangci.yml, go.mod, go.sum, loop-profile.yaml]
+  surface: [cmd/, docs/]

@@ -32,10 +32,10 @@ phase.
   Only a Windows binary is built, but the code without a build tag is
   linted and tested on every system, against an in-memory host; everything
   that touches Windows is in `*_windows.go` files.
-- A change under the profile's `triggers.security` (the service's code, its
-  command, `specs/`, `.github/`, `Makefile`, `.golangci.yml`, `go.mod`,
-  `go.sum`, `loop-profile.yaml`) is Jeff's review: the service is a
-  privileged boundary.
+- A change under the profile's `triggers.security` (`cmd/`, `internal/` and
+  `tools/`, the driver's and the service's code, `specs/`, `.github/`,
+  `Makefile`, `.golangci.yml`, `go.mod`, `go.sum`, `loop-profile.yaml`) is
+  Jeff's review: the service is a privileged boundary.
 - A change to the meaning of a request or a response changes the protocol's
   version and adds `specs/hyperv-service/v<N>.md`. A change to what a user
   sees updates `docs/service.md` in the same change.
