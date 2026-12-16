@@ -153,35 +153,45 @@ func (g goneOnceRemoved) VMState(ctx context.Context, vm string) (string, error)
 // its removal prints the warning naming it and the fix, and the layer is
 // recorded all the same; a VM that is gone prints none.
 func TestPrepareOwnVMStays(t *testing.T) {
-	s := testStore(t)
-	withBase(t)
-	var progress bytes.Buffer
-	opts := fastPrepare
-	opts.Progress = &progress
-	f := &prepFake{steps: doneSteps("2026-10-20T18:00:00.0000000Z")}
-	// prepFake reads the VM as Off for ever: it stays after its removal.
-	pb, err := s.prepareBase(context.Background(), f, fakeSeed, opts)
-	if err != nil || !f.removed {
-		t.Fatalf("prepareBase: %v (removed %v)", err, f.removed)
-	}
-	i := strings.Index(progress.String(), "warning: the prepare VM warden-prepare-")
-	if i < 0 || !strings.Contains(progress.String()[i:], " is still on the host; the "+
-		"next image prepare removes it, or from an elevated shell: Remove-VM -Name "+
-		"warden-prepare-") {
-		t.Errorf("no warning in:\n%s", progress.String())
-	}
-	if got, _, ok := s.activePrepared(); !ok || got.Path != pb.Path {
-		t.Errorf("the layer was not recorded: %+v, %v", got, ok)
-	}
-
-	progress.Reset()
-	g := goneOnceRemoved{&prepFake{steps: doneSteps("2026-10-21T18:00:00.0000000Z")}}
-	if _, err := s.prepareBase(context.Background(), g, fakeSeed, opts); err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(progress.String(), "is still on the host") {
-		t.Errorf("a removed prepare VM was reported as staying:\n%s", progress.String())
-	}
+	// Each case has a store of its own: two prepares in one second would
+	// write one layer name.
+	t.Run("stays", func(t *testing.T) {
+		s := testStore(t)
+		withBase(t)
+		var progress bytes.Buffer
+		opts := fastPrepare
+		opts.Progress = &progress
+		// prepFake reads the VM as Off for ever: it stays after its removal.
+		f := &prepFake{steps: doneSteps("2026-10-20T18:00:00.0000000Z")}
+		pb, err := s.prepareBase(context.Background(), f, fakeSeed, opts)
+		if err != nil || !f.removed {
+			t.Fatalf("prepareBase: %v (removed %v)", err, f.removed)
+		}
+		i := strings.Index(progress.String(), "warning: the prepare VM warden-prepare-")
+		if i < 0 || !strings.Contains(progress.String()[i:], " is still on the host; "+
+			"the next image prepare removes it, or from an elevated shell: Remove-VM "+
+			"-Name warden-prepare-") {
+			t.Errorf("no warning in:\n%s", progress.String())
+		}
+		if got, _, ok := s.activePrepared(); !ok || got.Path != pb.Path {
+			t.Errorf("the layer was not recorded: %+v, %v", got, ok)
+		}
+	})
+	t.Run("gone", func(t *testing.T) {
+		s := testStore(t)
+		withBase(t)
+		var progress bytes.Buffer
+		opts := fastPrepare
+		opts.Progress = &progress
+		g := goneOnceRemoved{&prepFake{steps: doneSteps("2026-10-21T18:00:00.0000000Z")}}
+		if _, err := s.prepareBase(context.Background(), g, fakeSeed, opts); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(progress.String(), "is still on the host") {
+			t.Errorf("a removed prepare VM was reported as staying:\n%s",
+				progress.String())
+		}
+	})
 }
 
 // TestRefreshChild: the background refresh's child is the driver's own
