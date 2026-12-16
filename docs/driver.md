@@ -19,7 +19,8 @@ The driver reads no environment variable. Everything it is told comes from
 | What | Where | How it gets there |
 |---|---|---|
 | `warden-driver-hyperv.exe` | on `PATH` or beside `warden.exe` | `make build` in this repository writes it to `dist\`, with the guest executor inside |
-| `hyperv-relay-boot.vhdx` and `hyperv-relay-boot.link-channel` | beside `warden-driver-hyperv.exe`, and nowhere else | `tools/relay-disk/make-disk.sh`, in Git Bash with WSL, or on Linux |
+| `hyperv-relay-boot.vhdx` and `hyperv-relay-boot.link-channel` | beside `warden-driver-hyperv.exe`, and nowhere else | `make relay-disk` (`tools/relay-disk/make-disk.sh`), in Git Bash with WSL, or on Linux; it writes them to `dist\` |
+| `hyperv-relay-boot.source` | beside the disk; the driver never reads it | the same recipe writes it, to tell a current disk from a stale one |
 | The Hyper-V network service | installed once, from an elevated shell: `warden-hyperv-service.exe install` | `make build` writes it to `dist\`; see [`service.md`](service.md) |
 | A prepared Windows base image | the driver's cache | `warden image prepare --driver hyperv`, once before the first build |
 | The account | a member of Hyper-V Administrators | add it, then sign out and in again |
@@ -94,9 +95,11 @@ elevated shell (`Remove-NetNat -Name "<name>-nat"; Remove-VMSwitch -Name
 `setup` makes or adopts exactly three things: the Internal switch
 `<name>-nat`, the host's address on it, and the NAT. It reads first and
 refuses before any change: no name; a name outside the rule; a `--host-ip`
-outside `--nat-prefix`; a `--nat-prefix` that overlaps the build link; a
-shell that is not elevated; a NAT `<name>-nat` on another prefix or with
-another host address; any other NAT on the host. It removes nothing.
+outside `--nat-prefix`; a `--nat-prefix` given without `--host-ip` (no
+address is taken for a prefix that was given); a `--nat-prefix` that
+overlaps the build link; a shell that is not elevated; a NAT `<name>-nat` on
+another prefix or with another host address; any other NAT on the host. It
+removes nothing. Each refusal and its fix is in "Messages and fixes".
 
 When the service does not answer, the message says which of its states the
 driver found and what to do:
@@ -162,8 +165,127 @@ build is the one object `clean` reports and does not remove.
 
 `warden clean --cache --driver hyperv` also removes the driver's cache, but
 only when no build is running, no image prepare is running, and no VM on the
-host uses a disk in it; otherwise it says why it kept it. The relay disk is
-not in the cache.
+host uses a disk in it; otherwise it prints `Keeping the cache <dir>:
+<reason>` and fails with `the cache <dir> was kept: <reason>`. The relay
+disk is not in the cache. The reasons:
+
+| Reason | What it means |
+|---|---|
+| `build <id> is running from it` | `warden` names the build as live, or the build's host lock is held |
+| `the lock <name> could not be checked: <error>`, `the builds' locks could not be listed: <error>` | a lock that cannot be tried is treated as held |
+| `an image prepare is running` | the host's prepare lock is held |
+| `VM <name> uses <disk>` | a VM on the host has that disk of the cache, or a disk whose parent it is, attached |
+| `the disks this host's VMs use could not be read: <error>` | a host that cannot be read is not an empty host |
+
+The fix for all of them: run `warden clean --driver hyperv --cache` again
+when no build and no image prepare is running. `Removing the cache <dir>
+(<n> MB)` is the line of a cache that was removed; one that cannot be
+deleted is `removing the cache <dir>: <error>`, fix: remove it as the user
+who owns it.
+
+## Messages and fixes
+
+Every refusal is a message and a fix; the driver exits 1. The tables above
+give those of the service's states and of what can stay. The rest, by where
+they come from:
+
+The host, in any command that reads it:
+
+| Message | Fix |
+|---|---|
+| `could not read this host's Hyper-V state: <reason>` | run `warden doctor --driver hyperv` |
+| `PowerShell did not finish <step> within <limit>` | run `warden doctor --driver hyperv`, then try again. Every PowerShell start has a limit: 20 s for the read of the host, 60 s for most others, 120 s for each of `clean`'s |
+| `this host has no hypervisor running` | enable Hyper-V and restart; `warden doctor --driver hyperv` |
+| `this host has no Hyper-V management service or PowerShell module` | from an elevated shell: `Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V -All`; `warden doctor --driver hyperv` |
+| `this account's token does not carry Hyper-V Administrators, which every VM operation of a build needs` (a build), `this account's token does not carry Hyper-V Administrators, which preparing an image needs` (`image prepare`), `this account's token does not carry Hyper-V Administrators` (a row of `doctor`) | from an elevated shell: `Add-LocalGroupMember -Group 'Hyper-V Administrators' -Member <account>`, then sign out and in again |
+| `the hyperv driver runs on Windows only` | run it on a Windows host with Hyper-V |
+| `could not read this host's addresses: <error>` | run `warden doctor --driver hyperv` |
+
+The files beside the driver, and the executor. `<dir>` is the driver's
+directory and `<v>` its version; the fix of the first four is one text:
+build the disk from this driver's source at `<v>`
+(`tools/relay-disk/make-disk.sh`, in Git Bash, needs WSL), then put
+`hyperv-relay-boot.vhdx` and `hyperv-relay-boot.link-channel` in `<dir>`.
+
+| Message | Fix |
+|---|---|
+| `the relay boot disk hyperv-relay-boot.vhdx is not beside the driver (looked in <dir>)` | build it and put it there, as above |
+| `the relay boot disk <path> has no link-channel stamp (<stamp path>)` | the same: the stamp is written with the disk |
+| `the relay boot disk <path> holds link channel <n>; this driver needs 2` | the same: the disk is of another driver version |
+| `the relay boot disk <path>: <error>` (a stamp that cannot be read) | the same |
+| `<what> <dir> is redirected by Windows app virtualization to <place>, where Hyper-V cannot see it`, `<path> exists only in a Windows app-package copy (<place>), where Hyper-V cannot see it` | for the relay disk: move the driver and its relay boot disk to a folder outside `AppData`, or run from a terminal that is not started by a packaged app; for the cache: set `[driver.hyperv] cache_dir` to a folder outside `AppData` and prepare again, or use such a terminal |
+| `this warden-driver-hyperv.exe was built without the guest executor` | build it with `make build` in this driver's source, which embeds `warden-io` |
+
+The cache and the images:
+
+| Message | Fix |
+|---|---|
+| `[driver.hyperv] cache_dir = "<value>" is not an absolute path` | set `[driver.hyperv] cache_dir` to an absolute path |
+| `cannot find the user's cache directory (<error>)` | set `[driver.hyperv] cache_dir` |
+| `the image manifest <file> cannot be read: <error>` (every command that reads the store; a blocking row of `doctor`) | repair or remove the file, then run `warden image prepare --driver hyperv` |
+| `the Hyper-V base image has not been prepared for builds yet` | `warden image prepare --driver hyperv` |
+| `no Hyper-V build-guest image` | `warden image prepare --driver hyperv --source <eval-image-url-or-path>`, or pass `--image <prepared disk>` |
+| `prepared Hyper-V image chain is incomplete: <file> is missing (was it moved or deleted?)`, `prepared Hyper-V image chain: <error>` | `warden image prepare --driver hyperv` |
+| `the image "<file>" is neither a .vhd nor a .vhdx; Hyper-V boots no other format`, `the image "<file>" cannot be read: <error>` | pass `--image` a prepared `.vhd` (generation 1) or `.vhdx` (generation 2) this account can read, or none to use the prepared base |
+| `the hyperv driver prepares no <os> image` | ask for the os `windows` |
+| `[driver.hyperv] windows_image_update = "<value>"` | set it to `auto` or `reuse` |
+| `no default download for "<name>"` | `warden image prepare --driver hyperv --source <url-or-path>`, or set `[driver.hyperv] windows_image` |
+| `no generalized Hyper-V base image to prepare` | `warden image prepare --driver hyperv --source <eval-image-url-or-path>` |
+| `prepare VM <name> did not finish within <time> (last guest state "<state>")`, `prepare VM <name> powered off before finishing (last guest state "<state>")` | run it again with `--keep-vms` and look at `C:\warden\warden-prepare.log` in the prepare VM |
+| `warning: the prepare VM <name> is still on the host` (a line; the layer stands) | the next `image prepare` removes it, or from an elevated shell: `Remove-VM -Name <name> -Force` |
+
+The network of a build, beside the service's states and refusals above:
+
+| Message | Fix |
+|---|---|
+| `the durable network name "<name>" is not one the Hyper-V network service takes (...)` | choose a name that fits; a network made under the old name is removed and made again, as "The network" says |
+| `the durable network <name> has no NAT <name>-nat`, `the NAT <name> has no switch of its name`, `the NAT <name> has no IPv4 internal prefix (read "<text>")`, `the host adapter of the NAT <name> must hold exactly one address in its prefix <prefix> (it has: <addresses>)` | run `warden setup --driver hyperv --network <name>` from an elevated shell; for the service's own NAT, once no build is running, from an elevated shell: `Remove-NetNat -Name buildwarden-hyperv-service-nat; Remove-VMSwitch -Name buildwarden-hyperv-service-nat`; then build again |
+| `this host already has the NAT <name>, and no durable network is configured, so the service's own NAT cannot be made` | if `warden setup` made it, set `[driver.hyperv] network = "<its name without -nat>"` (or pass `--network`); otherwise remove it from an elevated shell (`Remove-NetNat -Name <name>`) once nothing uses it |
+| `the switch buildwarden-hyperv-service-nat exists without its NAT, so the service's own NAT cannot be made` | from an elevated shell: `Remove-VMSwitch -Name buildwarden-hyperv-service-nat` |
+| `<the NAT> overlaps the build link <link>` | set `[vm] build_link` in `warden.toml` (or pass `--build-link`) to a /30 outside the NAT's prefix, or move the NAT with `warden setup --driver hyperv --nat-prefix <prefix>` from an elevated shell |
+| `the relay VM needs an upstream DNS server it can reach through WinNAT, and the host has <what>`, `the host has no IPv4 default route, so it has no resolvers to give the relay`, `interface <alias>, which holds the host's IPv4 default route, lists no IPv4 DNS server` | give the host an off-host DNS server on that interface, or set `[vm] dns` in `warden.toml` to DNS servers the relay can reach; an entry of `[vm] dns` the relay cannot reach is refused by name: change or remove it |
+| `the NAT prefix <prefix> has no free address for this build's relay (...)` | wait for a running build to finish, remove VMs kept with `--keep-vms` or left by a killed `warden` with `warden clean --driver hyperv`, or run `warden setup --driver hyperv --nat-prefix <a larger prefix>` from an elevated shell |
+| `the Hyper-V network service did not answer for the network of build <id>: <error>` | check the service (`Get-Service BuildWardenHyperVService`; Application event log), then build again |
+| `the service answered with the switch <name> and the NAT <name>; this build asked for <name> and <name>`, a refusal with a code that is no answer to what was asked | a defect of the driver: report it at the driver repository's issues |
+| a refusal ending `; the switch warden-<id> may remain` | its own fix, then `warden clean --driver hyperv` |
+| `the build's switch warden-<id> is no longer on the host under the Id the service gave`, `... is <type>, not Private`, `... must hold exactly <relay VM> and <build VM>; it holds: <VMs>` (each ends `the build VM was not started`) | no fix is printed: the build fails before its VM starts. Build again; if a VM that is not the build's is named, disconnect it from that switch |
+
+`setup`:
+
+| Message | Fix |
+|---|---|
+| `setup makes a durable network, and none was named` | pass `--network <name>` |
+| `--nat-prefix "<text>" is not an IPv4 CIDR` | pass `--nat-prefix` an IPv4 CIDR, such as `192.168.240.0/20` |
+| `--host-ip "<text>" is not an IPv4 address`, `--host-ip <address> is not inside --nat-prefix <prefix>`, `--nat-prefix <prefix> was given without --host-ip` | pass `--host-ip <an address in that prefix>` |
+| `--nat-prefix <prefix> overlaps the build link <link>` | pass another `--nat-prefix` with a `--host-ip` inside it, or set `[vm] build_link` in `warden.toml` to a /30 outside it |
+| `warden setup --driver hyperv needs an elevated shell` | run it again from a terminal opened with Run as administrator |
+| `this host already has the NAT <name>; a host has one NAT in practice` | use it (`--network <its name without -nat>`, when `warden setup` made it), or once nothing uses it remove it from an elevated shell (`Remove-NetNat -Name <name>; Remove-VMSwitch -Name <name>`) and run `setup` again |
+| `the NAT <name> has no IPv4 prefix`, `the NAT <name> has no vSwitch`, `<n> switches are named <name>`, `the switch <name> is <type>, not Internal`, `the host vNIC of NAT <name> has no address in its prefix <prefix>`, `... has more than one address in its prefix <prefix>` | once nothing uses it, remove it from an elevated shell (`Remove-NetNat -Name <name>; Remove-VMSwitch -Name <name>`), then run `setup` again |
+| `the NAT <name> already exists on <prefix>, not --nat-prefix <prefix>` | pass `--nat-prefix <that prefix>` with a `--host-ip` inside it to adopt it, or remove it as above |
+| `the NAT <name> has the host address <read>, not --host-ip <address>` | pass `--host-ip <read>` to adopt it, or remove it as above |
+
+`reap` and `clean`, beside "What can stay":
+
+| Message | Fix |
+|---|---|
+| `could not list this host's VMs: <error>` | run `warden doctor --driver hyperv`, then `warden clean --driver hyperv` again. Nothing is reported clean on a host that could not be read |
+| `could not look in the temporary directory <dir>: <error>` | run `warden clean --driver hyperv` again, as the user who ran the builds |
+| `could not look for the VM <name>: <reason>` | `warden clean --driver hyperv` |
+| `could not read whether the VM <name> appeared after the build's removal: <reason>` | `warden clean --driver hyperv` again |
+| `could not look for the switch warden-<id>-nat, which an earlier build may have left: <reason>` | see whether it is there (`Get-VMSwitch -Name warden-<id>-nat`); if it is, the two commands of "What can stay"; then `warden clean --driver hyperv` |
+| `<the service's message>; the switch warden-<id> may remain`, `the service did not answer about the switch warden-<id>: <error>; the switch may remain` | see the Application event log, source `BuildWardenHyperVService` (for the second, also `Get-Service BuildWardenHyperVService`), then `warden clean --driver hyperv`, or `warden-hyperv-service.exe request teardown_network --build-id <id>` |
+| `Not cleaned: build <id>: its host lock could not be checked: <error>` (a line of `clean`) | `warden clean --driver hyperv` again |
+| `not cleaned: build <id>, build <id>` (`clean`'s error) | the fix of each build's line, in order |
+| `removing the build's work directory: <error>` | remove it, as the user who owns it, then `warden clean --driver hyperv` again |
+| `the build's driver, process <n>, was ended and is not gone after <time>` | `warden clean --driver hyperv` again |
+| `the state file <file> is of build "<id>", not of build <id>`, `the state file <file> names no temporary directory to look in` | remove the file if the build left nothing |
+
+`clean`'s error ends its fixes with `then run warden clean --driver hyperv
+again` when a later `clean` can find one of the builds it names. A build
+`clean` found by its VMs alone has no work directory: once its VMs are gone
+no later `clean` finds it, its line says so (`a later warden clean will not
+find this build`, or `nothing else of this build remains, and a later warden
+clean will not find it`), and its fix ends at its own commands.
 
 ## Images
 
