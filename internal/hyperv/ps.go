@@ -22,10 +22,10 @@ type psRunner func(ctx context.Context, step string, limit time.Duration,
 
 // psValues are the values one script reads: a path, a VM's name, a label,
 // anything the driver did not check against a pattern of its own. No value
-// is written into a script's text, quoted or not, so none can end a literal
-// and be read as script. add gives the expression the script reads the value
-// with; the start hands the values to PowerShell on its standard input, one
-// line each, which PowerShell gives a -Command script as $input.
+// is written into a script's text. add gives the expression the script
+// reads the value with; the start hands the values to PowerShell on its
+// standard input, one line each, which PowerShell gives a -Command script
+// as $input.
 type psValues []string
 
 // add records value and returns the expression that reads it.

@@ -65,11 +65,10 @@ func TestRunPowerShell(t *testing.T) {
 	}
 }
 
-// TestRunPowerShellValues runs the real runner with values: each reaches
-// the script as it was given, whatever it holds, the five characters that
-// end a single-quoted literal included, and none is read as script. The
-// script prints each value's UTF-16 code units, so the console's code page
-// has no part in the comparison.
+// TestRunPowerShellValues runs the real runner with values with quotes,
+// punctuation, newlines and non-ASCII text, and an empty one: each reaches
+// the script as it was given. The script prints each value's UTF-16 code
+// units, so the console's code page has no part in the comparison.
 func TestRunPowerShellValues(t *testing.T) {
 	program, err := powerShell()
 	if err != nil {

@@ -10,10 +10,9 @@ import (
 	"time"
 )
 
-// quoteRunes are the characters at which PowerShell ends a single-quoted
-// literal: the apostrophe and the four it reads as one (U+2018, U+2019,
-// U+201A, U+201B).
-var quoteRunes = []rune{'\'', '\u2018', '\u2019', '\u201A', '\u201B'}
+// valueRunes are quote characters the test values carry, ASCII and
+// non-ASCII, one per round of the test.
+var valueRunes = []rune{'\'', '\u2018', '\u2019', '\u201A', '\u201B'}
 
 // valueScripts builds every script that reads a value, each value made by
 // mark from the name of its place.
@@ -77,16 +76,16 @@ func valueScripts(t *testing.T, mark func(string) string) map[string]struct {
 }
 
 // TestScriptsHoldNoValue: no path, VM name, label or Notes is written into
-// a script's text. Whatever a value holds, each of the five characters that
-// end a single-quoted literal included, the script's text is the same, and
-// the value is among those the start hands over.
+// a script's text. For values with quotes, punctuation and non-ASCII text
+// the script's text is the same as for plain ones, and each value is among
+// those the start hands over.
 func TestScriptsHoldNoValue(t *testing.T) {
 	plain := valueScripts(t, func(place string) string { return `C:\plain\` + place })
-	for _, q := range quoteRunes {
-		hostile := func(place string) string {
+	for _, q := range valueRunes {
+		marked := func(place string) string {
 			return `C:\a` + string(q) + `; throw 'MARK-` + place + `' #` + string(q)
 		}
-		for name, s := range valueScripts(t, hostile) {
+		for name, s := range valueScripts(t, marked) {
 			if s.text != plain[name].text {
 				t.Errorf("%s with U+%04X in its values: the script's text changed:\n%s",
 					name, q, s.text)
