@@ -2,6 +2,7 @@ package hyperv
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -28,10 +29,15 @@ const (
 	psWaitDelay = 5 * time.Second
 )
 
+// errPSLimit is in the chain of a start that passed its limit: what the
+// start did is then not known.
+var errPSLimit = errors.New("PowerShell passed its limit")
+
 // limitError is a start that passed its limit.
 func limitError(step string, limit time.Duration) error {
-	return driver.Fixable(`run "warden doctor --driver hyperv", then try again`,
-		"PowerShell did not finish %s within %s", step, limit)
+	return tagged{tag: errPSLimit, error: driver.Fixable(
+		`run "warden doctor --driver hyperv", then try again`,
+		"PowerShell did not finish %s within %s", step, limit)}
 }
 
 // psDone is the line a script prints last. `powershell -Command` exits with

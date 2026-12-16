@@ -29,6 +29,8 @@ type buildPlan struct {
 	image     buildImage
 	// refreshAfter and minGrace are the two image ages of the request.
 	refreshAfter, minGrace time.Duration
+	// facts is the one read of the host.
+	facts hostFacts
 	// nat is the NAT the build is expected to get; the service decides.
 	nat natPlan
 	// dns is the relay's upstream resolvers.
@@ -83,6 +85,7 @@ func (d *Driver) plan(ctx context.Context, start *driver.Start) (*buildPlan, err
 	if err := facts.platformRefusal(); err != nil {
 		return nil, err
 	}
+	p.facts = facts
 	if p.nat, p.dns, err = planNetwork(facts, p.network, p.link, p.vm.dns); err != nil {
 		return nil, err
 	}

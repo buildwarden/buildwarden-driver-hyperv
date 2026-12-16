@@ -123,7 +123,7 @@ func (s store) prepareBase(
 				"--keep-vms: leaving prepare VM %s (disk %s)\n", vm, layer)
 			return
 		}
-		_ = prov.RemoveVM(context.Background(), vm)
+		removePrepareVM(prov, vm, opts.Progress)
 	}()
 	if err := prov.StartVM(ctx, vm); err != nil {
 		return nil, err
@@ -239,7 +239,9 @@ func watchPrepare(
 		}
 		select {
 		case <-ctx.Done():
-			_ = prov.StopVM(context.Background(), vm)
+			stopCtx, cancel := context.WithTimeout(context.Background(), psLimit)
+			_ = prov.StopVM(stopCtx, vm)
+			cancel()
 			return nil, driver.Fixable(
 				prepareLogHint,
 				"prepare VM %s did not finish within %s (last guest state %q)",
@@ -433,4 +435,17 @@ func (s store) retireBases(m *evalManifest, used map[string]bool, progress io.Wr
 		logf(progress, "retired base image %s\n", filepath.Base(b))
 	}
 	return kept
+}
+
+// removePrepareVM removes a prepare VM and reads the removal back. A VM
+// that stays is said; the layer stands: it is good and recorded.
+func removePrepareVM(prov Provisioner, vm string, progress io.Writer) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*psLimit)
+	defer cancel()
+	_ = prov.RemoveVM(ctx, vm)
+	if state, err := prov.VMState(ctx, vm); err != nil || state != "" {
+		logf(progress, "warning: the prepare VM %s is still on the host; the next "+
+			"image prepare removes it, or from an elevated shell: Remove-VM -Name "+
+			"%s -Force\n", vm, vm)
+	}
 }

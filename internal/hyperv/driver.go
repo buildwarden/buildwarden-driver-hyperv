@@ -29,6 +29,12 @@ type Driver struct {
 
 	// ps starts PowerShell: the driver's one way to Hyper-V.
 	ps psRunner
+	// prov is the VM operations, over ps.
+	prov Provisioner
+	// procs looks at and ends the process of a build's run.
+	procs processes
+	// settle is how long after a removal a late VM is waited for.
+	settle time.Duration
 	// link reaches the network service.
 	link serviceLink
 	// token reads this process's token.
@@ -66,6 +72,9 @@ type waits struct {
 func New() *Driver {
 	return &Driver{
 		ps:           runPowerShell,
+		prov:         psProvisioner{ps: runPowerShell},
+		procs:        hostProcesses,
+		settle:       settleWait,
 		link:         newLink(),
 		token:        readToken,
 		relay:        relayDiskSource,

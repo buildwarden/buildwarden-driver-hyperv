@@ -20,7 +20,7 @@ import (
 
 // Generalized base images for the Hyper-V build guest. A base comes from, in
 // order: an explicit --source (a URL, or a local file registered in place),
-// the [vm] windows_image setting, or the registry's default URL. For Windows Server
+// the [driver.hyperv] windows_image setting, or the registry's default URL. For Windows Server
 // 2025 that default is Microsoft's evaluation fwlink, which Microsoft repoints
 // at its current media, so "the latest image" means whatever it resolves to.
 //
@@ -73,7 +73,7 @@ var evalImageRegistry = map[string]EvalImageSpec{
 		Version: "Windows Server 2022 Evaluation",
 		OS:      "windows",
 		Note: "No default URL: pass the image with --source or set " +
-			"[vm] windows_image.",
+			"[driver.hyperv] windows_image.",
 	},
 }
 
@@ -267,7 +267,7 @@ func resolveFetchURL(
 	if url == "" {
 		return "", remoteImage{}, driver.Fixable(
 			"warden image prepare --driver hyperv --source <url-or-path>, "+
-				"or set [vm] windows_image",
+				"or set [driver.hyperv] windows_image",
 			"no default download for %q. %s", opts.Name, spec.Note)
 	}
 	remote, err := resolveRemote(ctx, url)

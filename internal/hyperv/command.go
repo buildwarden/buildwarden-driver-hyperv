@@ -35,6 +35,27 @@ func Command() *drivercmd.Driver {
 				Exited: true, Containerfile: "ignore", GuestOS: []string{imageOS},
 				ImageOS: []string{imageOS}, DefaultImageOS: imageOS},
 			Settings: Settings},
+		Preflight: func(ctx context.Context, start *driver.Start) error {
+			return New().Preflight(ctx, start)
+		},
+		Run: func(ctx context.Context, start *driver.Start,
+			host driver.Host) ([]string, error) {
+			d := New()
+			d.Verbose = start.Verbose
+			return d.Run(ctx, start, host)
+		},
+		Reap: func(ctx context.Context, req *drivercmd.ReapRequest) (int, error) {
+			return New().Reap(ctx, req)
+		},
+		Clean: func(ctx context.Context, req *drivercmd.CleanRequest) (int, error) {
+			return New().Clean(ctx, req)
+		},
+		Setup: func(ctx context.Context, req *drivercmd.SetupRequest) error {
+			return New().Setup(ctx, req)
+		},
+		Prepare: func(ctx context.Context, req *drivercmd.PrepareRequest) (string, error) {
+			return New().Prepare(ctx, req)
+		},
 		Doctor: func(ctx context.Context, req *drivercmd.DoctorRequest) (bool, error) {
 			return New().Doctor(ctx, req)
 		},
@@ -143,4 +164,11 @@ func stdoutOf(s drivercmd.Streams) io.Writer {
 		return os.Stdout
 	}
 	return s.Stdout
+}
+
+func stderrOf(s drivercmd.Streams) io.Writer {
+	if s.Stderr == nil {
+		return os.Stderr
+	}
+	return s.Stderr
 }

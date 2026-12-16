@@ -1,0 +1,201 @@
+{
+  "Name": "hyperv",
+  "Version": "",
+  "Vendor": "buildwarden",
+  "BugURL": "https://github.com/buildwarden/buildwarden-driver-hyperv/issues/new",
+  "Capabilities": {
+    "vm": true,
+    "shell": false,
+    "keep": "running",
+    "exited": true,
+    "containerfile": "ignore",
+    "guest_os": [
+      "windows"
+    ],
+    "image_os": [
+      "windows"
+    ],
+    "default_image_os": "windows"
+  },
+  "Settings": [
+    {
+      "Name": "image-refresh-after",
+      "Type": 4,
+      "Flag": "",
+      "Key": "",
+      "Common": "image_refresh_after",
+      "Aliases": [
+        "vm.image_refresh_after"
+      ],
+      "Env": "",
+      "Commands": [
+        "run"
+      ],
+      "Usage": "age at which a prepared Windows image is refreshed in the background"
+    },
+    {
+      "Name": "image-min-grace",
+      "Type": 4,
+      "Flag": "",
+      "Key": "",
+      "Common": "image_min_grace",
+      "Aliases": [
+        "vm.image_min_grace"
+      ],
+      "Env": "",
+      "Commands": [
+        "run"
+      ],
+      "Usage": "least evaluation grace a prepared Windows image must still have"
+    },
+    {
+      "Name": "network",
+      "Type": 1,
+      "Flag": "network",
+      "Key": "driver.hyperv.network",
+      "Common": "",
+      "Aliases": [
+        "vm.network"
+      ],
+      "Env": "",
+      "Commands": [
+        "run",
+        "doctor",
+        "setup"
+      ],
+      "Usage": "durable network whose NAT builds use (default: none, the network service's own NAT)"
+    },
+    {
+      "Name": "windows-image",
+      "Type": 1,
+      "Flag": "",
+      "Key": "driver.hyperv.windows_image",
+      "Common": "",
+      "Aliases": [
+        "vm.windows_image"
+      ],
+      "Env": "",
+      "Commands": [
+        "run",
+        "image-prepare"
+      ],
+      "Usage": "Windows base image, a URL or local path, for image prepare with no source"
+    },
+    {
+      "Name": "windows-image-update",
+      "Type": 1,
+      "Flag": "",
+      "Key": "driver.hyperv.windows_image_update",
+      "Common": "",
+      "Aliases": [
+        "vm.windows_image_update"
+      ],
+      "Env": "",
+      "Commands": [
+        "run",
+        "image-prepare"
+      ],
+      "Usage": "auto (pick up new media at that URL) or reuse (keep the current base)"
+    },
+    {
+      "Name": "cache-dir",
+      "Type": 1,
+      "Flag": "",
+      "Key": "driver.hyperv.cache_dir",
+      "Common": "",
+      "Aliases": null,
+      "Env": "",
+      "Commands": [
+        "run",
+        "doctor",
+        "image-prepare",
+        "image-list",
+        "image-verify",
+        "clean"
+      ],
+      "Usage": "the driver's cache directory, an absolute path (default: %LOCALAPPDATA%\\buildwarden\\hyperv)"
+    },
+    {
+      "Name": "nat-prefix",
+      "Type": 1,
+      "Flag": "nat-prefix",
+      "Key": "",
+      "Common": "",
+      "Aliases": null,
+      "Env": "",
+      "Commands": [
+        "setup"
+      ],
+      "Usage": "CIDR of the durable network's NAT (default 192.168.240.0/20)"
+    },
+    {
+      "Name": "host-ip",
+      "Type": 1,
+      "Flag": "host-ip",
+      "Key": "",
+      "Common": "",
+      "Aliases": null,
+      "Env": "",
+      "Commands": [
+        "setup"
+      ],
+      "Usage": "the host's address on the durable network's NAT (default 192.168.240.1)"
+    },
+    {
+      "Name": "sha256",
+      "Type": 1,
+      "Flag": "sha256",
+      "Key": "",
+      "Common": "",
+      "Aliases": null,
+      "Env": "",
+      "Commands": [
+        "image-prepare"
+      ],
+      "Usage": "expected SHA256; verified and pinned"
+    },
+    {
+      "Name": "force",
+      "Type": 3,
+      "Flag": "force",
+      "Key": "",
+      "Common": "",
+      "Aliases": null,
+      "Env": "",
+      "Commands": [
+        "image-prepare"
+      ],
+      "Usage": "re-acquire even if a valid cached copy exists"
+    },
+    {
+      "Name": "name",
+      "Type": 1,
+      "Flag": "name",
+      "Key": "",
+      "Common": "",
+      "Aliases": null,
+      "Env": "",
+      "Commands": [
+        "image-prepare"
+      ],
+      "Usage": "registry name of the image (default windows-server-2025)"
+    },
+    {
+      "Name": "keep-vms",
+      "Type": 3,
+      "Flag": "keep-vms",
+      "Key": "",
+      "Common": "",
+      "Aliases": null,
+      "Env": "",
+      "Commands": [
+        "image-prepare"
+      ],
+      "Usage": "leave the prepare VM and its disk for inspection"
+    }
+  ],
+  "Ext": null,
+  "Help": null,
+  "Commands": null,
+  "RelayChecks": null
+}

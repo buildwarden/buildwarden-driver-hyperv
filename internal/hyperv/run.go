@@ -1,0 +1,325 @@
+package hyperv
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strconv"
+	"time"
+
+	"github.com/buildwarden/buildwarden/driver"
+	"github.com/buildwarden/buildwarden/driver/drivercmd"
+	"github.com/buildwarden/buildwarden/relaycfg"
+
+	"github.com/buildwarden/buildwarden-driver-hyperv/internal/service/protocol"
+)
+
+// The build VM's size when the request gives none.
+const (
+	defaultBuildMemoryMB = 4096
+	defaultBuildCPUs     = 4
+)
+
+// state is the build's state file: the process of its run, the build's ID
+// and the directory its work directory is in. It holds no record of how
+// far the build got, and nothing about the network: reap looks everywhere
+// every time, and the service needs only the build's ID.
+type state struct {
+	Run     process `json:"run"`
+	BuildID string  `json:"build_id"`
+	TmpRoot string  `json:"tmp_root"`
+}
+
+// tmpRoot is the directory a build's work directory is made in, absolute:
+// the request's tmpdir, else the system's as this process sees it.
+func tmpRoot(tempDir string) (string, error) {
+	if tempDir == "" {
+		tempDir = os.TempDir()
+	}
+	root, err := filepath.Abs(tempDir)
+	if err != nil {
+		return "", fmt.Errorf("the temporary directory %s: %w", tempDir, err)
+	}
+	return root, nil
+}
+
+// build is one run: what it was given and what it has made so far.
+type build struct {
+	id      string
+	plan    *buildPlan
+	start   *driver.Start
+	root    string
+	workDir string
+	stderr  io.Writer
+	// uncertain is set when a start that creates a VM ended without its
+	// result being known, cut by the context or by its limit: teardown
+	// then owes the settle and the second read.
+	uncertain bool
+	// untouched is set when ensure_network failed in a way the service
+	// guarantees touched nothing, before any VM: teardown then has only
+	// the work directory to remove, and sends nothing.
+	untouched bool
+}
+
+func (b *build) relayVM() string { return relayVMPrefix + b.id }
+func (b *build) buildVM() string { return buildVMPrefix + b.id }
+
+// creating records the result of a start that creates a VM.
+func (b *build) creating(ctx context.Context, err error) error {
+	if err != nil && (ctx.Err() != nil || errors.Is(err, errPSLimit)) {
+		b.uncertain = true
+	}
+	return err
+}
+
+// Run runs one build: the probe's checks, the state file, the build's host
+// lock, the disks and seeds, the network from the service, the relay VM,
+// the claim, the build VM, and the wait; then the teardown, whose results
+// are read. kept lists what --keep-vms left.
+func (d *Driver) Run(ctx context.Context, start *driver.Start,
+	host driver.Host) (kept []string, err error) {
+	if !protocol.ValidBuildID(start.BuildID) {
+		return nil, &drivercmd.Error{Code: drivercmd.CodeInvalidRequest,
+			Msg: fmt.Sprintf("build_id %q is not eight lowercase letters and digits",
+				start.BuildID)}
+	}
+	p, err := d.plan(ctx, start)
+	if err != nil {
+		return nil, err
+	}
+	b := &build{id: start.BuildID, plan: p, start: start, stderr: os.Stderr}
+	if b.root, err = tmpRoot(start.TempDir); err != nil {
+		return nil, err
+	}
+	// Saved once, before anything of the build exists.
+	if start.StateFile != "" {
+		self, err := d.procs.self()
+		if err != nil {
+			return nil, fmt.Errorf("looking up the driver's own process: %w", err)
+		}
+		if err := drivercmd.SaveState(start.StateFile,
+			state{Run: self, BuildID: b.id, TmpRoot: b.root}); err != nil {
+			return nil, err
+		}
+	}
+	unlock, err := driver.HostLock(buildLockName(b.id))
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+
+	runErr := d.runBuild(ctx, b, host)
+	kept, downErr := d.teardown(b)
+	switch {
+	case runErr != nil && downErr != nil:
+		return kept, joinFixable([]error{runErr, downErr})
+	case runErr != nil:
+		return kept, runErr
+	}
+	return kept, downErr
+}
+
+// runBuild is the build from its work directory to the end of its wait.
+func (d *Driver) runBuild(ctx context.Context, b *build, host driver.Host) error {
+	p := b.plan
+	var err error
+	b.workDir, err = driver.NewWorkDir(&driver.BuildRequest{TempDir: b.start.TempDir},
+		workDirName(b.id))
+	if err != nil {
+		return err
+	}
+	if err := checkDirVisible(b.workDir, "the build's work directory",
+		"pass --tmpdir a folder outside AppData"); err != nil {
+		return err
+	}
+	seedISO, err := d.buildSeed(ctx, b.workDir, p.executor, p.link)
+	if err != nil {
+		return fmt.Errorf("the build's seed: %w", err)
+	}
+	env, err := describeBuild(p.store.layerCache(), p.image.Chain, p.image.Generation,
+		buildSeedDir(b.workDir), b.start.BuildScript)
+	if err != nil {
+		return fmt.Errorf("describing the build environment: %w", err)
+	}
+
+	d.refreshBase(p, b.start.ConfigFile, b.stderr)
+
+	nw, err := d.ensureNetwork(ctx, b)
+	if err != nil {
+		return err
+	}
+	relayIP, err := d.startRelay(ctx, b, nw)
+	if err != nil {
+		return err
+	}
+	claim := net.JoinHostPort(relayIP.String(), strconv.Itoa(relaycfg.DefaultPort))
+	if err := host.ClaimRelay(ctx, driver.RelayStarted{
+		Claim: driver.ClaimEndpoint{Network: driver.ClaimTCP, Address: claim},
+		ClaimValues: driver.ClaimValues{Environment: env, BuildLink: p.link.Claim(),
+			UpstreamDNS: driver.UpstreamDNS(nw.dns)},
+		GuestOS:     imageOS,
+		OldRelayFix: relayDiskFix(d.relayDir),
+	}); err != nil {
+		return fmt.Errorf("relay VM %s at %s: %w", b.relayVM(), relayIP, err)
+	}
+	return d.runGuest(ctx, b, host, nw, seedISO)
+}
+
+// network is the service's answer, checked.
+type network struct {
+	buildSwitchID, natSwitchID string
+	nat                        string
+	prefix                     netip.Prefix
+	hostIP                     netip.Addr
+	dns                        []netip.Addr
+}
+
+// startRelay allocates the relay's address under the host's network lock
+// and creates and starts the relay VM in one start.
+func (d *Driver) startRelay(ctx context.Context, b *build, nw network) (netip.Addr, error) {
+	unlock, err := driver.HostLock(networkLock)
+	if err != nil {
+		return netip.Addr{}, err
+	}
+	defer unlock()
+	alloc, err := allocateRelay(ctx, d.prov, nw.prefix, nw.hostIP,
+		protocol.BuildSwitch(b.id))
+	if err != nil {
+		return netip.Addr{}, err
+	}
+	seedDir := filepath.Join(b.workDir, "relay-seed")
+	seed := RelaySeed{IP: alloc.IP, PrefixLen: nw.prefix.Bits(), Gateway: nw.hostIP,
+		Token: b.start.ClaimToken}
+	if err := seed.Stage(seedDir); err != nil {
+		return netip.Addr{}, err
+	}
+	iso := seedDir + ".iso"
+	if err := d.makeISO(ctx, seedDir, iso, RelaySeedLabel); err != nil {
+		return netip.Addr{}, fmt.Errorf("the relay's seed: %w", err)
+	}
+	err = b.creating(ctx, d.prov.CreateRelayVM(ctx, RelayVMSpec{
+		Name:          b.relayVM(),
+		BootVHDX:      b.plan.relayDisk,
+		OverlayVHDX:   filepath.Join(b.workDir, "relay.vhdx"),
+		BuildSwitchID: nw.buildSwitchID,
+		NATSwitchID:   nw.natSwitchID,
+		COMPipePath:   `\\.\pipe\` + b.relayVM(),
+		SeedISO:       iso,
+		Notes:         relayNotes(alloc.IP, alloc.BuildSwitch),
+	}))
+	return alloc.IP, err
+}
+
+// buildOverlay is the build VM's disk: a differencing child of the chain's
+// last layer, in its format.
+func (b *build) buildOverlay() string {
+	base := b.plan.image.Chain[len(b.plan.image.Chain)-1]
+	return filepath.Join(b.workDir, "build"+filepath.Ext(base))
+}
+
+// runGuest creates the build VM, attaches it to the build's own segment,
+// starts it and waits for the build.
+func (d *Driver) runGuest(ctx context.Context, b *build, host driver.Host, nw network,
+	seedISO string) error {
+	p := b.plan
+	base := p.image.Chain[len(p.image.Chain)-1]
+	if err := d.prov.CreateDiffDisk(ctx, b.buildOverlay(), base); err != nil {
+		return fmt.Errorf("the build VM's disk: %w", err)
+	}
+	vm := b.buildVM()
+	comPipe := `\\.\pipe\` + vm
+	fmt.Fprintf(b.stderr, "warden: build VM %q COM1 -> %s (attach a serial reader to "+
+		"observe guest boot)\n", vm, comPipe)
+	if err := b.creating(ctx, d.prov.CreateVM(ctx, VMSpec{
+		Name:        vm,
+		Generation:  p.image.Generation,
+		MemoryMB:    driver.OrDefault(p.vm.memoryMB, defaultBuildMemoryMB),
+		CPUs:        driver.OrDefault(p.vm.cpus, defaultBuildCPUs),
+		VHDXPath:    b.buildOverlay(),
+		SeedISO:     seedISO,
+		COMPipePath: comPipe,
+		Adapter:     true,
+	})); err != nil {
+		return fmt.Errorf("the build VM: %w", err)
+	}
+	if err := b.creating(ctx, d.prov.StartOnSegment(ctx, vm, b.relayVM(),
+		nw.buildSwitchID)); err != nil {
+		return err
+	}
+	if err := host.Started(); err != nil {
+		return err
+	}
+	watchCtx, stopWatch := context.WithCancel(ctx)
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		watchBuildVM(watchCtx, d.prov, vm, host, fmt.Sprintf(
+			"build VM %q powered off without reporting an exit code; see %s for "+
+				"the last thing the guest printed", vm,
+			filepath.Join(b.start.DiagnosticsDir, "build-output.log")))
+	}()
+	defer func() {
+		stopWatch()
+		<-watched
+	}()
+	host.Wait(ctx)
+	return nil
+}
+
+// vmPoll is how often the build VM's state is read while the build runs.
+var vmPoll = 3 * time.Second
+
+// watchBuildVM reports the build VM as exited when it is read off or gone.
+func watchBuildVM(ctx context.Context, prov Provisioner, vm string, host driver.Host,
+	detail string) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(vmPoll):
+		}
+		state, err := prov.VMState(ctx, vm)
+		if err != nil || (state != "Off" && state != "") {
+			continue
+		}
+		host.Exited(driver.ExitedBuild, detail)
+		return
+	}
+}
+
+// teardown ends a build under a fresh context of teardownBudget, not the
+// run's. With --keep-vms nothing is removed and the service is not asked;
+// otherwise the removal routine runs, and anything that stayed is the
+// build's error.
+func (d *Driver) teardown(b *build) (kept []string, err error) {
+	if b.start.Keep {
+		kept = []string{"relay VM " + b.relayVM(), "build VM " + b.buildVM(),
+			"switch " + protocol.BuildSwitch(b.id)}
+		if b.workDir != "" {
+			kept = append(kept, b.workDir)
+		}
+		fmt.Fprintf(b.stderr, "warden: --keep-vms: leaving %s, %s, %s and %s for "+
+			"inspection; warden clean --driver hyperv removes them\n", kept[0],
+			kept[1], kept[2], b.workDir)
+		return kept, nil
+	}
+	if b.untouched {
+		_, err := removeWorkDirs(b.root, b.id, io.Discard)
+		return nil, err
+	}
+	began := d.now()
+	ctx, cancel := context.WithDeadline(context.Background(), began.Add(teardownBudget))
+	defer cancel()
+	until := began.Add(45 * time.Second)
+	if b.uncertain {
+		until = began.Add(35 * time.Second)
+	}
+	r := d.removeBuilds(ctx, []string{b.id}, removeOpts{w: io.Discard, root: b.root,
+		switchUntil: until, settle: b.uncertain})[b.id]
+	return nil, r.err()
+}
