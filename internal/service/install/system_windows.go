@@ -280,6 +280,24 @@ func daclExposure(sd *windows.SECURITY_DESCRIPTOR) (string, error) {
 	return "", nil
 }
 
+// Digests implements System. The running image is read where its path
+// leads, as CopySelf reads it; the file at path through no link.
+func (Windows) Digests(path string) (string, string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", "", err
+	}
+	self, err := readFile(exe, 0)
+	if err != nil {
+		return "", "", err
+	}
+	there, err := readFile(path, noLink)
+	if err != nil {
+		return "", "", err
+	}
+	return sum(self), sum(there), nil
+}
+
 // Exists implements System.
 func (Windows) Exists(path string) (bool, error) {
 	_, err := os.Lstat(path)
@@ -349,7 +367,7 @@ func (Windows) Register(image string) error {
 	if err != nil {
 		return err
 	}
-	command, err := windows.UTF16PtrFromString(`"` + image + `" run`)
+	command, err := windows.UTF16PtrFromString(Command(image))
 	if err != nil {
 		return err
 	}
@@ -360,6 +378,21 @@ func (Windows) Register(image string) error {
 		return err
 	}
 	return windows.CloseServiceHandle(handle)
+}
+
+// Stopped implements System.
+func (Windows) Stopped() (bool, error) {
+	m, s, err := open()
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = m.Disconnect() }()
+	defer func() { _ = s.Close() }()
+	status, err := s.Query()
+	if err != nil {
+		return false, err
+	}
+	return status.State == svc.Stopped, nil
 }
 
 // Start implements System.

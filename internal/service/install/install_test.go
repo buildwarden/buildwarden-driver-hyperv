@@ -28,6 +28,8 @@ type fakeSystem struct {
 	checks    []string
 	source    bool // the event source is registered
 	copySum   string
+	thereSum  string // the SHA-256 of the file at install's path
+	readErr   error  // reading the file at install's path fails
 	running   bool
 	awaitErr  error
 	startErr  error
@@ -45,8 +47,8 @@ func newSystem() *fakeSystem {
 // installed is a machine after a successful install.
 func installed() *fakeSystem {
 	s := newSystem()
-	s.state, s.image, s.source, s.running = Registered, `"`+file+`" run`, true, true
-	s.paths[dir], s.paths[file] = true, true
+	s.state, s.image, s.source, s.running = Registered, Command(file), true, true
+	s.paths[dir], s.paths[file], s.thereSum = true, true, "abc123"
 	return s
 }
 
@@ -71,11 +73,18 @@ func (s *fakeSystem) MakeDir(dir string) (bool, error) {
 func (s *fakeSystem) CopySelf(path string) (string, string, error) {
 	s.did("CopySelf")
 	s.checks = append(s.checks, "copy")
-	s.paths[path] = true
+	s.paths[path], s.thereSum = true, s.copySum
 	for path, wrong := range s.later {
 		s.exposure[path] = wrong
 	}
 	return "abc123", s.copySum, nil
+}
+
+func (s *fakeSystem) Digests(path string) (string, string, error) {
+	if path != file || s.readErr != nil {
+		return "", "", fmt.Errorf("read %s: %w", path, s.readErr)
+	}
+	return "abc123", s.thereSum, nil
 }
 
 func (s *fakeSystem) Exposure(path string) (string, error) {
@@ -106,9 +115,11 @@ func (s *fakeSystem) RemoveEventSource() error { s.source = false; return nil }
 
 func (s *fakeSystem) Register(image string) error {
 	s.did("Register")
-	s.state, s.image = Registered, `"`+image+`" run`
+	s.state, s.image = Registered, Command(image)
 	return nil
 }
+
+func (s *fakeSystem) Stopped() (bool, error) { return !s.running, nil }
 
 func (s *fakeSystem) Start() error { s.did("Start"); s.running = s.startErr == nil; return s.startErr }
 func (s *fakeSystem) Await() error { s.did("Await"); return s.awaitErr }
@@ -240,6 +251,109 @@ func TestInstallRefusals(t *testing.T) {
 			}
 			if sys.paths[dir] != c.dirLeft || sys.paths[file] != c.fileLeft {
 				t.Errorf("left on the machine: %v", sys.paths)
+			}
+		})
+	}
+}
+
+// An install over the service registered from the same file changes
+// nothing but a stopped service's state, and succeeds once it answers.
+func TestInstallAlreadyInstalled(t *testing.T) {
+	t.Parallel()
+	tail := "  file: " + file + "\n  sha256: abc123\n" +
+		`  pipe: \\.\pipe\buildwarden-hyperv-service (protocol 3)` + "\n"
+	cases := []struct {
+		name  string
+		setup func(s *fakeSystem)
+		first string
+		order string
+	}{
+		{"running", func(*fakeSystem) {},
+			"BuildWardenHyperVService is already installed from this file; it runs.", "Await"},
+		{"stopped", func(s *fakeSystem) { s.running = false },
+			"BuildWardenHyperVService is already installed from this file; it was stopped " +
+				"and is started.", "Start Await"},
+		// Windows compares paths without case.
+		{"its path in another case", func(s *fakeSystem) { s.image = strings.ToUpper(s.image) },
+			"BuildWardenHyperVService is already installed from this file; it runs.", "Await"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			sys := installed()
+			c.setup(sys)
+			var out strings.Builder
+			if err := Install(sys, &out); err != nil {
+				t.Fatal(err)
+			}
+			if out.String() != c.first+"\n"+tail {
+				t.Errorf("printed %q", out.String())
+			}
+			if got := sys.order(); got != c.order {
+				t.Errorf("the order was %q, want %q", got, c.order)
+			}
+			if got := strings.Join(sys.checks, " "); got != dir+" "+file {
+				t.Errorf("read back: %s", got)
+			}
+		})
+	}
+}
+
+// An install over a registered service that is not this file, or does not
+// answer, is refused, and removes and replaces nothing.
+func TestInstallAlreadyInstalledRefusals(t *testing.T) {
+	t.Parallel()
+	registered := "BuildWardenHyperVService is already installed (" + Command(file) + ")"
+	cases := []struct {
+		name    string
+		setup   func(s *fakeSystem)
+		message string
+		fix     string
+		order   string
+	}{
+		{"another path", func(s *fakeSystem) { s.image = `"C:\other\` + FileName + `" run` },
+			`BuildWardenHyperVService is already installed ("C:\other\` + FileName +
+				`" run)`, reinstallFix, ""},
+		{"another file at its path", func(s *fakeSystem) { s.thereSum = "def456" },
+			registered + ", with another file: its sha256 is def456, this file's abc123",
+			reinstallFix, ""},
+		{"its file cannot be read", func(s *fakeSystem) { s.readErr = errors.New("gone") },
+			registered + ", and its file cannot be read: read " + file + ": gone",
+			reinstallFix, ""},
+		{"the directory is writable", func(s *fakeSystem) {
+			s.exposure[dir] = `can be written by BUILTIN\Users`
+		}, dir + ` can be written by BUILTIN\Users`, writableFix, ""},
+		{"the copy is a link", func(s *fakeSystem) { s.exposure[file] = "is a link" },
+			file + " is a link", writableFix, ""},
+		{"stopped, and does not start", func(s *fakeSystem) {
+			s.running, s.startErr = false, errors.New("error 1053")
+		}, "BuildWardenHyperVService did not reach Running: error 1053; registered: " + file,
+			startFix, "Start"},
+		{"running, and does not answer", func(s *fakeSystem) {
+			s.awaitErr = fmt.Errorf("%w: it speaks protocol 4", ErrNoAnswer)
+		}, "BuildWardenHyperVService does not answer at protocol 3: it speaks protocol 4; " +
+			"registered: " + file, startFix, "Await"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			sys := installed()
+			c.setup(sys)
+			image := sys.image
+			var out strings.Builder
+			message, fix := refusal(t, Install(sys, &out))
+			if message != c.message || fix != c.fix {
+				t.Errorf("got %q / %q", message, fix)
+			}
+			if out.Len() != 0 {
+				t.Errorf("a refused install printed %q", out.String())
+			}
+			if got := sys.order(); got != c.order {
+				t.Errorf("the order was %q, want %q", got, c.order)
+			}
+			if sys.state != Registered || sys.image != image || !sys.paths[dir] ||
+				!sys.paths[file] || !sys.source {
+				t.Errorf("changed: state %d, %s, %v", sys.state, sys.image, sys.paths)
 			}
 		})
 	}

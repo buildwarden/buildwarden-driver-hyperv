@@ -30,7 +30,8 @@ Installed BuildWardenHyperVService (LocalSystem, automatic start).
 
 What `install` does, in order, stopping at the first failure:
 
-1. It refuses when the service is already registered.
+1. When the service is already registered, it takes none of the steps
+   below and checks what is installed instead: see "Install again".
 2. Its directory is `BuildWarden` under the Program Files directory, which
    it asks of Windows, and it creates it when it is absent. Before it
    writes anything there it reads back the directory's owner and access
@@ -63,11 +64,42 @@ from can be moved or deleted afterwards.
 | Message | To fix |
 |---|---|
 | `install needs an elevated shell` | open a terminal with Run as administrator and run it again |
-| `BuildWardenHyperVService is already installed (<its file>)` | run `warden-hyperv-service.exe uninstall`, then `install` |
+| `BuildWardenHyperVService is already installed (<its command>)`, when it runs another file; the same followed by `, with another file: its sha256 is <the copy's>, this file's <yours>`, or by `, and its file cannot be read: <why>` | run `warden-hyperv-service.exe uninstall`, then `install` |
 | `BuildWardenHyperVService is marked for deletion` | close the Services console and any tool that has the service open, then install again; a restart clears it |
 | `<directory or file> can be written by <principal>`, or `... is a link` | give write access to that directory to administrators only, or remove it, then install again |
 | `the copy does not match the running file` | run install again |
-| `BuildWardenHyperVService did not reach Running: <why>`, `the pipe name is held by another process`, or `BuildWardenHyperVService does not answer at protocol 3: <why>`, each followed by `; registered: <file>` | see the Application event log, source `BuildWardenHyperVService`; then uninstall and install |
+| `BuildWardenHyperVService did not reach Running: <why>`, `the pipe name is held by another process`, or `BuildWardenHyperVService does not answer at protocol 3: <why>`, each followed by `; registered: <file>`, on a first install or over a service already installed | see the Application event log, source `BuildWardenHyperVService`; then uninstall and install |
+| `read the state of BuildWardenHyperVService: <why>` | see the Application event log, source `BuildWardenHyperVService`; then uninstall and install |
+
+### Install again
+
+`install` can be run again, for example by a setup script on every boot,
+with no check of its own first. When the service is already registered,
+`install` copies nothing, registers nothing and never replaces it. It
+succeeds only when all of these hold:
+
+- the service is registered to run the copy under Program Files, and the
+  copy's SHA-256 equals the SHA-256 of the file you ran `install` from;
+- the directory and the copy pass the checks of steps 2 and 4: only
+  LocalSystem, Administrators and TrustedInstaller can change them, and
+  neither is a link;
+- the service is Running, its own process serves the pipe, and a ping
+  answers at protocol 3, as in step 6. When the service is Stopped,
+  `install` starts it first.
+
+It then prints, and exits 0:
+
+```
+BuildWardenHyperVService is already installed from this file; it runs.
+  file: C:\Program Files\BuildWarden\warden-hyperv-service.exe
+  sha256: <the file's SHA-256>
+  pipe: \\.\pipe\buildwarden-hyperv-service (protocol 3)
+```
+
+The first line ends `it was stopped and is started.` when `install`
+started it. Any other registration is refused, with the fix to uninstall
+and then install: another file, or a copy that differs from the file you
+ran. A service marked for deletion is refused as on a first install.
 
 ## Uninstall, and a new version
 
@@ -101,7 +133,8 @@ then uninstall again`. When the service is not installed, `uninstall` says
 source and an empty directory that are still there, and exits 0.
 
 **A new version is one step: `uninstall` with either file, then `install`
-with the new file.** `install` never replaces a registered service.
+with the new file.** `install` never replaces a registered service: with
+the new file and the old one registered, it refuses and names the fix.
 
 ## Who may use it
 
