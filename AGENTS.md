@@ -5,11 +5,13 @@ rulebook: each rule lives in one of the places it points to.
 
 This is the BuildWarden Hyper-V driver's repository
 (`buildwarden/buildwarden-driver-hyperv`), a component of the
-componentization program. Today it holds the Hyper-V network service,
-`warden-hyperv-service.exe`: a LocalSystem service that makes and removes a
-build's network for members of the Hyper-V Administrators group, over
-protocol 3 on a named pipe. The driver's own binary arrives in a later
-phase.
+componentization program. It holds two binaries.
+`warden-driver-hyperv.exe` is the driver: it speaks the driver contract, version 1, through the kit of
+`buildwarden/buildwarden` at the version `go.mod` pins, and runs a build in
+a Hyper-V VM behind a relay VM. `warden-hyperv-service.exe` is the Hyper-V
+network service: a LocalSystem service that makes and removes a build's
+network for members of the Hyper-V Administrators group, over protocol 3 on
+a named pipe. The driver is the service's client.
 
 ## Where things are
 
@@ -17,8 +19,10 @@ phase.
 |---|---|
 | The service's interface: the pipe and its descriptor, the request and the response, the operations, the error codes, the client's checks | [`specs/hyperv-service/v3.md`](specs/hyperv-service/v3.md) |
 | What a user sees: install and uninstall, the commands, exit codes and messages, what the service creates on a host, the event log | [`docs/service.md`](docs/service.md) |
-| The commands | `make build` (writes `dist/warden-hyperv-service.exe`, windows/amd64), `make test`, `make lint`; [`Makefile`](Makefile) |
-| The code | [`internal/service/protocol`](internal/service/protocol) (the wire types, patterns and strict decoder), [`internal/service`](internal/service) (the server, the operations, the host layer), [`internal/service/client`](internal/service/client), [`internal/service/install`](internal/service/install), [`cmd/warden-hyperv-service`](cmd/warden-hyperv-service) (Windows only) |
+| What a user of the driver sees: commands, settings, messages and fixes, the cache, the files beside the binary | [`docs/driver.md`](docs/driver.md) |
+| The commands | `make build` (writes `dist/warden-driver-hyperv.exe` and `dist/warden-hyperv-service.exe`, windows/amd64), `make warden` and `make conformance` (the pin's `warden.exe`, `warden-relay` and `driver-conformance.exe`, into `dist/`), `make conformance-static`, `-smoke`, `-qualification` (Windows host), `make pin-core TAG=<tag>` (the only way the pin moves), `make test`, `make test-live`, `make lint`; [`Makefile`](Makefile) |
+| The driver's code | [`cmd/warden-driver-hyperv`](cmd/warden-driver-hyperv) (the entry), [`internal/hyperv`](internal/hyperv) (the commands: `command.go`, `settings.go`; the probe and doctor; run, reap and clean over one removal routine in `removal.go`; setup; image prepare), [`internal/hyperv/executor`](internal/hyperv/executor) (the guest executor, embedded under the build tag `executor`); everything that touches Windows is in `*_windows.go` |
+| The service's code | [`internal/service/protocol`](internal/service/protocol) (the wire types, patterns and strict decoder), [`internal/service`](internal/service) (the server, the operations, the host layer), [`internal/service/client`](internal/service/client), [`internal/service/install`](internal/service/install), [`cmd/warden-hyperv-service`](cmd/warden-hyperv-service) (Windows only) |
 | The standards, until they move here: GLOBAL-, UX- and TEST- rules | [`buildwarden/buildwarden`](https://github.com/buildwarden/buildwarden), `docs/development/` |
 | The program: where it ends, the seams, the phases | `docs/program/componentization.md` in [`buildwarden/buildwarden-ai-workflow`](https://github.com/buildwarden/buildwarden-ai-workflow) |
 | How work is designed, queued, reviewed and merged | `LOOP.md` in [`buildwarden/buildwarden-ai-workflow`](https://github.com/buildwarden/buildwarden-ai-workflow); this repository's profile is [`loop-profile.yaml`](loop-profile.yaml) |
@@ -40,12 +44,25 @@ phase.
   version and adds `specs/hyperv-service/v<N>.md`. A change to what a user
   sees updates `docs/service.md` in the same change.
 - The service imports nothing of BuildWarden's kit: its only dependencies
-  are `golang.org/x/sys` and `github.com/Microsoft/go-winio`.
+  are `golang.org/x/sys` and `github.com/Microsoft/go-winio`. The check
+  that holds it is `.github/scripts/service-deps.sh`, run on the built
+  service by the release archive script and CI; `.github/scripts/module-check.sh`
+  (in `make lint`) holds the module file: tidy, one core pin, the four
+  `tool` lines.
+- A change to what a user of the driver sees updates `docs/driver.md` in
+  the same change. A flag, key, message or exit code of the driver is part
+  of its interface.
 
 ## How `windows-hyperv` validates
 
 Installing a service needs an elevated shell, so the round is attended.
 
+- **A round's binaries** are built in the item's worktree at the pushed
+  head: `make test`, `make build`, `make warden`, `make conformance`. No
+  binary of another branch, clone or release is used, and
+  `dist\warden.exe driver list` must show hyperv as the file in the
+  worktree's `dist`. The item's design gives the cases and which of them
+  need Jeff.
 - **Unattended**, a native session runs `make test` and `make build` and
   none of the cases, and gives the step back with the reason `attended:
   needs Jeff's elevated shell; run /native attended windows-desktop`.

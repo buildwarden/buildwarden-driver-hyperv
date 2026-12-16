@@ -41,7 +41,14 @@ fi
 if [ -n "${MODULE_CHECK_TIDY:-}" ]; then
 	tidy=$(cat "$MODULE_CHECK_TIDY")
 else
-	tidy=$(GOWORK=off GOFLAGS=-mod=mod go mod tidy -diff 2>&1) || true
+	# The diff is on standard output; what go prints while it downloads is
+	# not one. A tidy that fails without a diff is refused with its error.
+	errors=$(mktemp)
+	if ! tidy=$(GOWORK=off GOFLAGS=-mod=mod go mod tidy -diff 2>"$errors") &&
+		[ -z "$tidy" ]; then
+		tidy=$(cat "$errors")
+	fi
+	rm -f "$errors"
 fi
 if [ -n "$tidy" ]; then
 	refuse "go mod tidy would change go.mod or go.sum:"

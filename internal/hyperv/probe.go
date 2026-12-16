@@ -15,6 +15,10 @@ const groupFix = "add your account to the Hyper-V Administrators group (from an 
 	"elevated shell: Add-LocalGroupMember -Group 'Hyper-V Administrators' -Member " +
 	"<account>), then sign out and in again"
 
+// relayVisibleFix is the remedy for a relay disk Hyper-V cannot see.
+const relayVisibleFix = "move the driver and its relay boot disk to a folder outside " +
+	"AppData, or run from a terminal that is not started by a packaged app"
+
 // buildPlan is what a build's checks found: everything Run needs that can
 // be read before anything of the build exists.
 type buildPlan struct {
@@ -123,8 +127,10 @@ func (d *Driver) planFiles(ctx context.Context, start *driver.Start, p *buildPla
 			return err
 		}
 	}
-	return checkFilesVisible(cacheVisibleFix,
-		append([]string{p.relayDisk}, p.image.Chain...)...)
+	if err := checkFilesVisible(relayVisibleFix, p.relayDisk); err != nil {
+		return err
+	}
+	return checkFilesVisible(cacheVisibleFix, p.image.Chain...)
 }
 
 // planNetwork predicts the build's NAT from the host read and makes the

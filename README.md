@@ -4,8 +4,14 @@ The BuildWarden Hyper-V driver's repository. It is one component of
 BuildWarden's componentization program, which splits the project into
 components that meet only at written seams.
 
-What it holds now:
+What it holds:
 
+- **The driver**, `warden-driver-hyperv.exe`: a binary that speaks
+  BuildWarden's driver contract, version 1. `warden` finds it beside itself
+  or on `PATH` and runs a build in a Hyper-V VM behind a relay VM. Its
+  version line is the tag prefix `v*`.
+  - Commands, settings, messages and their fixes, the files it needs beside
+    it: [`docs/driver.md`](docs/driver.md).
 - **The Hyper-V network service**, `warden-hyperv-service.exe`: a small
   Windows service that makes and removes a build's network for members of
   the Hyper-V Administrators group, so that builds need no elevation. It is
@@ -16,21 +22,31 @@ What it holds now:
   - Its interface, protocol 3:
     [`specs/hyperv-service/v3.md`](specs/hyperv-service/v3.md).
 
-The driver itself, as a binary that speaks the driver contract, arrives
-with its own phase of the program. Until then the Hyper-V driver linked
-into `warden.exe`, in
-[buildwarden/buildwarden](https://github.com/buildwarden/buildwarden), is
-the one in use, with its own older helper service; the two services can be
-installed side by side.
+The driver is built against one version of
+[buildwarden/buildwarden](https://github.com/buildwarden/buildwarden), the
+one `go.mod` names: the kit it links, the guest executor it embeds, and the
+`warden` and conformance suite the Makefile builds all come from that pin.
 
 ## Building
 
 Go, at the version `go.mod` names. From any system:
 
 ```
-make build   # dist/warden-hyperv-service.exe, windows/amd64, without cgo
-make test    # go test ./...
-make lint    # gofmt, go vet, golangci-lint; once more with GOOS=windows
+make build        # dist/warden-driver-hyperv.exe and
+                  # dist/warden-hyperv-service.exe, windows/amd64, without cgo
+make warden       # dist/warden.exe and dist/warden-relay, from the pin
+make conformance  # dist/driver-conformance.exe, from the pin
+make test         # go test ./...
+make lint         # gofmt, go vet, golangci-lint, the module checks; once
+                  # more with GOOS=windows
+```
+
+On a Windows host with Hyper-V, the suite runs against the built driver:
+
+```
+make conformance-static         # no VM is started
+make conformance-smoke          # one build
+make conformance-qualification  # every case, both tiers
 ```
 
 Work lands on the program trunk, `program/componentization`, by merged pull

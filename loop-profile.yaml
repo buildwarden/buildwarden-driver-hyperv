@@ -12,6 +12,13 @@ platform_gate:
   command: [make, lint]
 toolchain_check: [go, version]
 native:
+  # Runs in the machine's clone at the trunk: fetches the pin's modules and
+  # warms the build cache. A round's binaries are built in the item's
+  # worktree by the commands AGENTS.md names.
+  prepare:
+    windows-hyperv:
+      - [make, build]
+      - [make, warden]
   check:
     windows-hyperv:
       - [sc.exe, query, vmms]
