@@ -22,6 +22,7 @@ a named pipe. The driver is the service's client.
 | What a user of the driver sees: commands, settings, messages and fixes, the cache, the files beside the binary | [`docs/driver.md`](docs/driver.md) |
 | The commands | `make build` (writes `dist/warden-driver-hyperv.exe` and `dist/warden-hyperv-service.exe`, windows/amd64), `make warden` and `make conformance` (the pin's `warden.exe`, `warden-relay` and `driver-conformance.exe`, into `dist/`), `make conformance-static`, `-smoke`, `-qualification` (Windows host), `make pin-core TAG=<tag>` (the only way the pin moves), `make test`, `make test-live`, `make lint`; [`Makefile`](Makefile) |
 | The driver's code | [`cmd/warden-driver-hyperv`](cmd/warden-driver-hyperv) (the entry), [`internal/hyperv`](internal/hyperv) (the commands: `command.go`, `settings.go`; the probe and doctor; run, reap and clean over one removal routine in `removal.go`; setup; image prepare), [`internal/hyperv/executor`](internal/hyperv/executor) (the guest executor, embedded under the build tag `executor`); everything that touches Windows is in `*_windows.go` |
+| The relay boot disk: the recipe, its inputs lock, the stamps, the boot interface | [`tools/relay-disk/README.md`](tools/relay-disk/README.md); `make relay-disk`, `make relay-disk-check`, `sh tools/relay-disk/recipe_test.sh` |
 | The service's code | [`internal/service/protocol`](internal/service/protocol) (the wire types, patterns and strict decoder), [`internal/service`](internal/service) (the server, the operations, the host layer), [`internal/service/client`](internal/service/client), [`internal/service/install`](internal/service/install), [`cmd/warden-hyperv-service`](cmd/warden-hyperv-service) (Windows only) |
 | The standards, until they move here: GLOBAL-, UX- and TEST- rules | [`buildwarden/buildwarden`](https://github.com/buildwarden/buildwarden), `docs/development/` |
 | The program: where it ends, the seams, the phases | `docs/program/componentization.md` in [`buildwarden/buildwarden-ai-workflow`](https://github.com/buildwarden/buildwarden-ai-workflow) |
@@ -58,7 +59,8 @@ a named pipe. The driver is the service's client.
 Installing a service needs an elevated shell, so the round is attended.
 
 - **A round's binaries** are built in the item's worktree at the pushed
-  head: `make test`, `make build`, `make warden`, `make conformance`. No
+  head: `make test`, `make build`, `make warden`, `make conformance`,
+  `make relay-disk`. No
   binary of another branch, clone or release is used, and
   `dist\warden.exe driver list` must show hyperv as the file in the
   worktree's `dist`. The item's design gives the cases and which of them

@@ -119,6 +119,35 @@ jobs:
       - run: make build
       - run: make conformance-static
 
+  # The relay boot disk, built by this repository's recipe against the real
+  # mirror, and the recipe's own tests. Nothing is uploaded, and the disk is
+  # not booted here.
+  relay-disk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: sh tools/relay-disk/recipe_test.sh
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q binutils systemd-boot-efi mtools gdisk qemu-utils
+      - run: tools/relay-disk/make-disk.sh --tools
+      - run: make relay-disk
+      - name: The disk and its two stamps
+        run: |
+          test -f dist/hyperv-relay-boot.vhdx
+          test -f dist/hyperv-relay-boot.link-channel
+          test -f dist/hyperv-relay-boot.source
+          qemu-img info dist/hyperv-relay-boot.vhdx | grep -x 'file format: vhdx'
+      - run: make relay-disk-check
+      # Information only: a newer build of a locked input does not fail a change.
+      - run: tools/relay-disk/lock-inputs.sh --check || true
+
   # What a release builds (release-service.yml), on every pull request: the
   # tag check's own test, then the archive and its checksum. Nothing is
   # published.
@@ -144,7 +173,7 @@ jobs:
       - run: unzip -l dist/warden-driver-hyperv_0.0.0_windows_amd64.zip
 
   ci-ok:
-    needs: [lint, test, build, conformance-static, release-build]
+    needs: [lint, test, build, conformance-static, relay-disk, release-build]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5

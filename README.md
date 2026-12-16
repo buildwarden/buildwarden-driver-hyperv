@@ -36,6 +36,8 @@ make build        # dist/warden-driver-hyperv.exe and
                   # dist/warden-hyperv-service.exe, windows/amd64, without cgo
 make warden       # dist/warden.exe and dist/warden-relay, from the pin
 make conformance  # dist/driver-conformance.exe, from the pin
+make relay-disk   # dist/hyperv-relay-boot.vhdx and its stamps
+                  # (tools/relay-disk/README.md)
 make test         # go test ./...
 make lint         # gofmt, go vet, golangci-lint, the module checks; once
                   # more with GOOS=windows

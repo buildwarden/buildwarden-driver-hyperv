@@ -22,6 +22,7 @@ native:
   check:
     windows-hyperv:
       - [sc.exe, query, vmms]
+      - [tools/relay-disk/make-disk.sh, --tools]
   unaffected:
     windows-hyperv: [docs/, .github/, README.md, AGENTS.md, CLAUDE.md, LICENSE,
                      loop-profile.yaml]
