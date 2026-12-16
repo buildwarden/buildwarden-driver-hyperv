@@ -20,7 +20,7 @@ a named pipe. The driver is the service's client.
 | The service's interface: the pipe and its descriptor, the request and the response, the operations, the error codes, the client's checks | [`specs/hyperv-service/v3.md`](specs/hyperv-service/v3.md) |
 | What a user sees: install and uninstall, the commands, exit codes and messages, what the service creates on a host, the event log | [`docs/service.md`](docs/service.md) |
 | What a user of the driver sees: commands, settings, messages and fixes, the cache, the files beside the binary | [`docs/driver.md`](docs/driver.md) |
-| The commands | `make build` (writes `dist/warden-driver-hyperv.exe` and `dist/warden-hyperv-service.exe`, windows/amd64), `make warden` and `make conformance` (the pin's `warden.exe`, `warden-relay` and `driver-conformance.exe`, into `dist/`), `make conformance-static`, `-smoke`, `-qualification` (Windows host), `make pin-core CORE_TAG=<tag>` (the only way the pin moves), `make test`, `make test-live`, `make lint`; [`Makefile`](Makefile) |
+| The commands | `make build` (writes `dist/warden-driver-hyperv.exe` and `dist/warden-hyperv-service.exe`, windows/amd64), `make warden` and `make conformance` (the pin's `warden.exe` and `driver-conformance.exe`, into `dist/`), `make relay` (the pin's relay program, into `tools/relay-disk/.cache/warden-relay`, for the relay boot disk), `make conformance-static`, `-smoke`, `-qualification` (Windows host), `make pin-core CORE_TAG=<tag>` (the only way the pin moves), `make test`, `make test-live`, `make lint`; [`Makefile`](Makefile) |
 | The driver's code | [`cmd/warden-driver-hyperv`](cmd/warden-driver-hyperv) (the entry), [`internal/hyperv`](internal/hyperv) (the commands: `command.go`, `settings.go`; the probe and doctor; run, reap and clean over one removal routine in `removal.go`; setup; image prepare), [`internal/hyperv/executor`](internal/hyperv/executor) (the guest executor, embedded under the build tag `executor`); everything that touches Windows is in `*_windows.go` |
 | The relay boot disk: the recipe, its inputs lock, the stamps, the boot interface | [`tools/relay-disk/README.md`](tools/relay-disk/README.md); `make relay-disk`, `make relay-disk-check`, `sh tools/relay-disk/recipe_test.sh` |
 | The service's code | [`internal/service/protocol`](internal/service/protocol) (the wire types, patterns and strict decoder), [`internal/service`](internal/service) (the server, the operations, the host layer), [`internal/service/client`](internal/service/client), [`internal/service/install`](internal/service/install), [`cmd/warden-hyperv-service`](cmd/warden-hyperv-service) (Windows only) |
@@ -48,8 +48,9 @@ a named pipe. The driver is the service's client.
   are `golang.org/x/sys` and `github.com/Microsoft/go-winio`. The check
   that holds it is `.github/scripts/service-deps.sh`, run on the built
   service by the release archive script and CI; `.github/scripts/module-check.sh`
-  (in `make lint`) holds the module file: tidy, one core pin, the four
-  `tool` lines.
+  (in `make lint`) holds the module file: no `replace` or `exclude`, the
+  core pin at a tag, and nothing `go mod tidy` would change, which keeps
+  the four `tool` lines and their checksums.
 - A change to what a user of the driver sees updates `docs/driver.md` in
   the same change. A flag, key, message or exit code of the driver is part
   of its interface.

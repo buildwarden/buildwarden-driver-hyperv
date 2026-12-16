@@ -32,4 +32,7 @@ triggers:
   # decides what make lint and the build do.
   security: [cmd/, internal/, tools/, specs/, .github/, Makefile,
              .golangci.yml, go.mod, go.sum, loop-profile.yaml]
-  surface: [cmd/, docs/]
+  # The driver's flags and settings keys are declared in command.go and
+  # settings.go, not under cmd/, which holds only each binary's entry.
+  surface: [cmd/, internal/hyperv/command.go, internal/hyperv/settings.go,
+            docs/]
