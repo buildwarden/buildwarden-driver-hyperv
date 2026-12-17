@@ -3,7 +3,6 @@ package service
 import (
 	"bufio"
 	"context"
-	"errors"
 	"fmt"
 	"net"
 	"strings"
@@ -29,8 +28,17 @@ type fakeHost struct {
 	calls    []string
 	seq      int
 
-	// fail makes the named call return its error and change nothing.
+	// fail makes the named call return its error and change nothing. For
+	// a removing call it is the removal that fails: the call still reads
+	// the host again and returns what it holds.
 	fail map[string]error
+	// failRead makes the n-th ReadNetwork, counted from 1, return its
+	// error.
+	failRead map[int]error
+	reads    int
+	// failAfter makes the named removing call fail in its read after the
+	// removal.
+	failAfter map[string]error
 	// gate makes the named call wait for the channel, or for its context.
 	gate map[string]chan struct{}
 	// entered receives the name of each gated call as it starts to wait.
@@ -47,6 +55,7 @@ type fakeHost struct {
 func newFake(t *testing.T) *fakeHost {
 	return &fakeHost{t: t, addrs: map[string][]string{}, attached: map[string]int{},
 		fail: map[string]error{}, gate: map[string]chan struct{}{},
+		failRead: map[int]error{}, failAfter: map[string]error{},
 		entered: make(chan string, 64)}
 }
 
@@ -90,6 +99,20 @@ func (f *fakeHost) snapshot() string {
 
 // enter records a call, checks its values and applies fail and gate.
 func (f *fakeHost) enter(ctx context.Context, call string, values ...string) error {
+	if err := f.arrive(ctx, call, values...); err != nil {
+		return err
+	}
+	return f.failed(call)
+}
+
+func (f *fakeHost) failed(call string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.fail[call]
+}
+
+// arrive records a call, checks its values and applies gate.
+func (f *fakeHost) arrive(ctx context.Context, call string, values ...string) error {
 	f.mu.Lock()
 	f.calls = append(f.calls, call+" "+strings.Join(values, " "))
 	for _, v := range values {
@@ -100,7 +123,7 @@ func (f *fakeHost) enter(ctx context.Context, call string, values ...string) err
 			f.t.Errorf("%s was handed %q, which is not a value the service may pass", call, v)
 		}
 	}
-	err, gate := f.fail[call], f.gate[call]
+	gate := f.gate[call]
 	f.mu.Unlock()
 	if gate != nil {
 		f.entered <- call
@@ -110,10 +133,50 @@ func (f *fakeHost) enter(ctx context.Context, call string, values ...string) err
 			return ctx.Err()
 		}
 	}
-	if ctx.Err() != nil {
-		return ctx.Err()
+	return ctx.Err()
+}
+
+// byID is the switch with that Id, read without a host call.
+func (f *fakeHost) byID(id string) []Switch {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.withID(id)
+}
+
+func (f *fakeHost) withID(id string) []Switch {
+	for _, sw := range f.switches {
+		if sw.ID == id {
+			return []Switch{sw}
+		}
 	}
-	return err
+	return nil
+}
+
+func (f *fakeHost) ReadNetwork(ctx context.Context, build, nat string) (Reading, error) {
+	if err := f.enter(ctx, "ReadNetwork", build, nat); err != nil {
+		return Reading{}, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.reads++
+	if err := f.failRead[f.reads]; err != nil {
+		return Reading{}, err
+	}
+	reading := Reading{NATs: append([]NAT(nil), f.nats...), Addresses: map[string][]string{}}
+	for _, sw := range f.switches {
+		reading.Switches = append(reading.Switches, sw)
+		switch {
+		case strings.EqualFold(sw.Name, build):
+			reading.Build = append(reading.Build, sw)
+		case strings.EqualFold(sw.Name, nat):
+			reading.NAT = append(reading.NAT, sw)
+			reading.Addresses[sw.ID] = append([]string(nil), f.addrs[sw.ID]...)
+		}
+		if protocol.ValidBuildSwitch(strings.ToLower(sw.Name)) {
+			reading.BuildSwitches++
+		}
+	}
+	return reading, nil
 }
 
 func (f *fakeHost) SwitchesNamed(ctx context.Context, name string) ([]Switch, error) {
@@ -131,35 +194,6 @@ func (f *fakeHost) SwitchesNamed(ctx context.Context, name string) ([]Switch, er
 	return out, nil
 }
 
-func (f *fakeHost) SwitchByID(ctx context.Context, id string) ([]Switch, error) {
-	if err := f.enter(ctx, "SwitchByID", id); err != nil {
-		return nil, err
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for _, sw := range f.switches {
-		if sw.ID == id {
-			return []Switch{sw}, nil
-		}
-	}
-	return nil, nil
-}
-
-func (f *fakeHost) CountBuildSwitches(ctx context.Context) (int, error) {
-	if err := f.enter(ctx, "CountBuildSwitches"); err != nil {
-		return 0, err
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	n := 0
-	for _, sw := range f.switches {
-		if protocol.ValidBuildSwitch(strings.ToLower(sw.Name)) {
-			n++
-		}
-	}
-	return n, nil
-}
-
 func (f *fakeHost) NATs(ctx context.Context) ([]NAT, error) {
 	if err := f.enter(ctx, "NATs"); err != nil {
 		return nil, err
@@ -167,15 +201,6 @@ func (f *fakeHost) NATs(ctx context.Context) ([]NAT, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]NAT(nil), f.nats...), nil
-}
-
-func (f *fakeHost) HostAddresses(ctx context.Context, id string) ([]string, error) {
-	if err := f.enter(ctx, "HostAddresses", id); err != nil {
-		return nil, err
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]string(nil), f.addrs[id]...), nil
 }
 
 func (f *fakeHost) CreateSwitch(ctx context.Context, name, typ string) (Switch, error) {
@@ -223,19 +248,24 @@ func (f *fakeHost) CreateNAT(ctx context.Context, name, prefix string) error {
 	return nil
 }
 
-func (f *fakeHost) RemoveNAT(ctx context.Context, name string) error {
-	if err := f.enter(ctx, "RemoveNAT", name); err != nil {
-		return err
+func (f *fakeHost) RemoveNAT(ctx context.Context, name string) ([]NAT, error) {
+	if err := f.arrive(ctx, "RemoveNAT", name); err != nil {
+		return nil, err
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	for i, n := range f.nats {
-		if n.Name == name {
-			f.nats = append(f.nats[:i], f.nats[i+1:]...)
-			return nil
+	if f.fail["RemoveNAT"] == nil {
+		for i, n := range f.nats {
+			if n.Name == name {
+				f.nats = append(f.nats[:i], f.nats[i+1:]...)
+				break
+			}
 		}
 	}
-	return errors.New("no such NAT")
+	if err := f.failAfter["RemoveNAT"]; err != nil {
+		return nil, &StepError{Step: StepRead, Err: err}
+	}
+	return append([]NAT(nil), f.nats...), nil
 }
 
 func (f *fakeHost) remove(id string) {
@@ -248,27 +278,38 @@ func (f *fakeHost) remove(id string) {
 	}
 }
 
-func (f *fakeHost) RemoveSwitch(ctx context.Context, id string) error {
-	if err := f.enter(ctx, "RemoveSwitch", id); err != nil {
-		return err
+func (f *fakeHost) RemoveSwitch(ctx context.Context, id string) ([]Switch, error) {
+	if err := f.arrive(ctx, "RemoveSwitch", id); err != nil {
+		return nil, err
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.remove(id)
-	return nil
+	if f.fail["RemoveSwitch"] == nil {
+		f.remove(id)
+	}
+	if err := f.failAfter["RemoveSwitch"]; err != nil {
+		return nil, &StepError{Step: StepRead, Err: err}
+	}
+	return f.withID(id), nil
 }
 
-func (f *fakeHost) RemoveSwitchIfFree(ctx context.Context, id string) (int, error) {
-	if err := f.enter(ctx, "RemoveSwitchIfFree", id); err != nil {
-		return 0, err
+func (f *fakeHost) RemoveSwitchIfFree(ctx context.Context, id string) (Removal, error) {
+	if err := f.arrive(ctx, "RemoveSwitchIfFree", id); err != nil {
+		return Removal{}, err
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if n := f.attached[id]; n > 0 {
-		return n, nil
+	removal := Removal{Failed: f.fail["RemoveSwitchIfFree"]}
+	if removal.Failed == nil {
+		if removal.Attached = f.attached[id]; removal.Attached == 0 {
+			f.remove(id)
+		}
 	}
-	f.remove(id)
-	return 0, nil
+	if err := f.failAfter["RemoveSwitchIfFree"]; err != nil {
+		return Removal{Failed: removal.Failed}, &StepError{Step: StepRead, Err: err}
+	}
+	removal.After = f.withID(id)
+	return removal, nil
 }
 
 // memSink keeps the log's entries.

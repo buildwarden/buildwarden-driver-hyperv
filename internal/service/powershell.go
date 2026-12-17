@@ -5,10 +5,14 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/netip"
+	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/buildwarden/buildwarden-driver-hyperv/internal/service/protocol"
 )
@@ -27,13 +31,15 @@ const psDone = "DONE"
 
 // psHead begins every script: strict mode and stop-on-error, the modules
 // by their full paths. psHostHead adds the modules the host scripts use.
-// psTail ends it with the completion line, or the error's text as data.
+// psTail ends it with the completion line, or the error's text as data
+// after the step the script had named, if it named one.
 const (
 	psHead = `Microsoft.PowerShell.Core\Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $u = [System.Text.Encoding]::UTF8
 $t = [char]9
+$step = ''
 try {
 `
 	psHostHead = psHead + `foreach ($m in 'Hyper-V', 'NetAdapter', 'NetNat', 'NetTCPIP') {
@@ -42,6 +48,7 @@ try {
 `
 	psTail = `'` + psDone + `'
 } catch {
+    if ($step -ne '') { 'STEP=' + $step }
     'ERROR=' + [System.Convert]::ToBase64String($u.GetBytes([string]$_.Exception.Message))
     exit 1
 }
@@ -50,60 +57,89 @@ try {
 	psSwitchLine = `'SWITCH=' + [string]$s.Id + $t + [string]$s.SwitchType + $t + ` +
 		`[System.Convert]::ToBase64String($u.GetBytes([string]$s.Name))`
 
+	// psNATLines prints every NAT on the host: its name and its prefix.
+	psNATLines = `foreach ($n in @(NetNat\Get-NetNat)) {
+    'NAT=' + [System.Convert]::ToBase64String($u.GetBytes([string]$n.Name)) + $t + ` +
+		`[System.Convert]::ToBase64String(` +
+		`$u.GetBytes([string]$n.InternalIPInterfaceAddressPrefix))
+}
+`
 	// psHostAdapters collects in $found the host's own network adapters on
-	// the switch whose Id is BWHVS_ID: the switch's management vNIC, found
-	// by the switch's Id, and the adapter with that vNIC's device Id.
+	// the switch whose Id is $id: the switch's management vNIC, found by
+	// the switch's Id, and the adapter with that vNIC's device Id.
 	psHostAdapters = `$found = @()
 foreach ($a in @(Hyper-V\Get-VMNetworkAdapter -ManagementOS)) {
-    if ([string]$a.SwitchId -eq $env:BWHVS_ID) {
+    if ([string]$a.SwitchId -eq $id) {
         foreach ($n in @(NetAdapter\Get-NetAdapter -IncludeHidden)) {
             if ($n.DeviceID -eq $a.DeviceId) { $found += $n }
         }
     }
 }
 `
+	// psFailed ends a try block around a removal: the removal's error is
+	// printed as data and the script goes on to read the host again.
+	psFailed = `} catch {
+    'FAILED=' + [System.Convert]::ToBase64String($u.GetBytes([string]$_.Exception.Message))
+}
+`
+	// psSwitchAfter prints the switch whose Id is BWHVS_ID when the host
+	// still has it, from a new read of the host's switches.
+	psSwitchAfter = `$step = '` + StepRead + `'
+foreach ($s in @(Hyper-V\Get-VMSwitch)) {
+    if ([string]$s.Id -eq $env:BWHVS_ID) { ` + psSwitchLine + ` }
+}
+`
 )
 
 // The host scripts, one for each call of Host.
 const (
+	// One read of everything ensure_network judges. Every switch is
+	// printed with how the host matched its name: to the build switch's
+	// (BWHVS_BUILD), to the NAT's (BWHVS_NAT), or to neither. The count is
+	// of the names of a build switch's form. The addresses are those of
+	// the host's vNIC on each switch of the NAT's name, each printed with
+	// that switch's Id.
+	scriptReadNetwork = psHostHead + `$step = '` + StepSwitches + `'
+$c = 0
+$ids = @()
+foreach ($s in @(Hyper-V\Get-VMSwitch)) {
+    $m = 'none'
+    if ($s.Name -eq $env:BWHVS_BUILD) {
+        $m = 'build'
+    } elseif ($s.Name -eq $env:BWHVS_NAT) {
+        $m = 'nat'
+        $ids += [string]$s.Id
+    }
+    if ($s.Name -match '` + protocol.BuildSwitchPattern + `') { $c++ }
+    ` + psSwitchLine + ` + $t + $m
+}
+'COUNT=' + $c
+$step = '` + StepNATs + `'
+` + psNATLines + `$step = '` + StepAddresses + `'
+foreach ($id in $ids) {
+` + psHostAdapters + `foreach ($n in $found) {
+    foreach ($ip in @(NetTCPIP\Get-NetIPAddress -InterfaceIndex $n.ifIndex ` +
+		`-AddressFamily IPv4 -ErrorAction SilentlyContinue)) {
+        'ADDR=' + $id + $t + [string]$ip.IPAddress
+    }
+}
+}
+` + psTail
+
 	scriptSwitchesNamed = psHostHead + `foreach ($s in @(Hyper-V\Get-VMSwitch)) {
     if ($s.Name -eq $env:BWHVS_NAME) { ` + psSwitchLine + ` }
 }
 ` + psTail
 
-	scriptSwitchByID = psHostHead + `foreach ($s in @(Hyper-V\Get-VMSwitch)) {
-    if ([string]$s.Id -eq $env:BWHVS_ID) { ` + psSwitchLine + ` }
-}
-` + psTail
-
-	scriptCountBuildSwitches = psHostHead + `$c = 0
-foreach ($s in @(Hyper-V\Get-VMSwitch)) {
-    if ($s.Name -match '` + protocol.BuildSwitchPattern + `') { $c++ }
-}
-'COUNT=' + $c
-` + psTail
-
-	scriptNATs = psHostHead + `foreach ($n in @(NetNat\Get-NetNat)) {
-    'NAT=' + [System.Convert]::ToBase64String($u.GetBytes([string]$n.Name)) + $t + ` +
-		`[System.Convert]::ToBase64String(` +
-		`$u.GetBytes([string]$n.InternalIPInterfaceAddressPrefix))
-}
-` + psTail
-
-	scriptHostAddresses = psHostHead + psHostAdapters + `foreach ($n in $found) {
-    foreach ($ip in @(NetTCPIP\Get-NetIPAddress -InterfaceIndex $n.ifIndex ` +
-		`-AddressFamily IPv4 -ErrorAction SilentlyContinue)) {
-        'ADDR=' + [string]$ip.IPAddress
-    }
-}
-` + psTail
+	scriptNATs = psHostHead + psNATLines + psTail
 
 	scriptCreateSwitch = psHostHead +
 		`$s = Hyper-V\New-VMSwitch -Name $env:BWHVS_NAME -SwitchType $env:BWHVS_TYPE
 ` + psSwitchLine + `
 ` + psTail
 
-	scriptAddHostAddress = psHostHead + psHostAdapters + `if ($found.Count -ne 1) {
+	scriptAddHostAddress = psHostHead + `$id = $env:BWHVS_ID
+` + psHostAdapters + `if ($found.Count -ne 1) {
     throw ('the switch has ' + $found.Count + ' host network adapters, expected 1')
 }
 $null = NetTCPIP\New-NetIPAddress -InterfaceIndex $found[0].ifIndex ` +
@@ -114,28 +150,35 @@ $null = NetTCPIP\New-NetIPAddress -InterfaceIndex $found[0].ifIndex ` +
 		`-InternalIPInterfaceAddressPrefix $env:BWHVS_PREFIX
 ` + psTail
 
-	scriptRemoveNAT = psHostHead +
-		`NetNat\Remove-NetNat -Name $env:BWHVS_NAME -Confirm:$false
-` + psTail
+	// The NAT is removed and the host's NATs are read again in this one
+	// script.
+	scriptRemoveNAT = psHostHead + `try {
+    NetNat\Remove-NetNat -Name $env:BWHVS_NAME -Confirm:$false
+` + psFailed + `$step = '` + StepRead + `'
+` + psNATLines + psTail
 
-	scriptRemoveSwitch = psHostHead + `foreach ($s in @(Hyper-V\Get-VMSwitch)) {
-    if ([string]$s.Id -eq $env:BWHVS_ID) { Hyper-V\Remove-VMSwitch -VMSwitch $s -Force }
-}
-` + psTail
-
-	// The adapters of every VM, in any state, are counted and the switch
-	// removed in this one script.
-	scriptRemoveSwitchIfFree = psHostHead + `foreach ($s in @(Hyper-V\Get-VMSwitch)) {
-    if ([string]$s.Id -eq $env:BWHVS_ID) {
-        $c = 0
-        foreach ($a in @(Hyper-V\Get-VMNetworkAdapter -All)) {
-            if ([string]$a.SwitchId -eq $env:BWHVS_ID) { $c++ }
-        }
-        'ATTACHED=' + $c
-        if ($c -eq 0) { Hyper-V\Remove-VMSwitch -VMSwitch $s -Force }
+	// The switch is removed and the host's switches are read again in this
+	// one script.
+	scriptRemoveSwitch = psHostHead + `try {
+    foreach ($s in @(Hyper-V\Get-VMSwitch)) {
+        if ([string]$s.Id -eq $env:BWHVS_ID) { Hyper-V\Remove-VMSwitch -VMSwitch $s -Force }
     }
-}
-` + psTail
+` + psFailed + psSwitchAfter + psTail
+
+	// The adapters of every VM, in any state, are counted, the switch is
+	// removed and the host's switches are read again in this one script.
+	scriptRemoveSwitchIfFree = psHostHead + `try {
+    foreach ($s in @(Hyper-V\Get-VMSwitch)) {
+        if ([string]$s.Id -eq $env:BWHVS_ID) {
+            $c = 0
+            foreach ($a in @(Hyper-V\Get-VMNetworkAdapter -All)) {
+                if ([string]$a.SwitchId -eq $env:BWHVS_ID) { $c++ }
+            }
+            'ATTACHED=' + $c
+            if ($c -eq 0) { Hyper-V\Remove-VMSwitch -VMSwitch $s -Force }
+        }
+    }
+` + psFailed + psSwitchAfter + psTail
 )
 
 // psCommand is how one script is started: the program by its full path,
@@ -204,10 +247,23 @@ func encodeScript(script string) string {
 	return base64.StdEncoding.EncodeToString(raw)
 }
 
-// run starts script with vars and returns the lines it printed before its
-// completion line. A script that ended without that line failed: with the
-// error it printed, or else with what start returned.
-func (p *PowerShell) run(
+// What is wrong with a script's output.
+var (
+	errStep        = errors.New("the script printed a step that is not one")
+	errLine        = errors.New("the script printed a line that is not one of its own")
+	errSwitchLine  = errors.New("the script printed a switch it could not describe")
+	errOtherSwitch = errors.New("the script printed a switch that was not asked for")
+)
+
+// stepName is the form of a step a script names before its error.
+var stepName = regexp.MustCompile(`^[a-z]{1,16}$`)
+
+// output starts script with vars and returns the lines it printed before
+// its completion line. A script that ended without that line failed: with
+// the error it printed, which names the script's step when the script
+// printed one, or else with what start returned. A failed script's lines
+// are returned with its error.
+func (p *PowerShell) output(
 	ctx context.Context, script string, vars map[string]string,
 ) ([]string, error) {
 	out, err := p.start(ctx, p.command(script, vars))
@@ -220,18 +276,40 @@ func (p *PowerShell) run(
 			lines = append(lines, line)
 		}
 	}
-	for _, line := range lines {
-		if text, ok := strings.CutPrefix(line, "ERROR="); ok {
-			return nil, errors.New(decode(text))
+	for i, line := range lines {
+		text, ok := strings.CutPrefix(line, "ERROR=")
+		if !ok {
+			continue
 		}
+		failure := errors.New(decode(text))
+		if i > 0 {
+			if step, ok := strings.CutPrefix(lines[i-1], "STEP="); ok {
+				if !stepName.MatchString(step) {
+					return nil, errStep
+				}
+				return lines[:i-1], &StepError{Step: step, Err: failure}
+			}
+		}
+		return lines[:i], failure
 	}
+	if err != nil {
+		return lines, err
+	}
+	if len(lines) == 0 || lines[len(lines)-1] != psDone {
+		return lines, errors.New("the script stopped before its end")
+	}
+	return lines[:len(lines)-1], nil
+}
+
+// run is output for a call that uses nothing of a failed script.
+func (p *PowerShell) run(
+	ctx context.Context, script string, vars map[string]string,
+) ([]string, error) {
+	lines, err := p.output(ctx, script, vars)
 	if err != nil {
 		return nil, err
 	}
-	if len(lines) == 0 || lines[len(lines)-1] != psDone {
-		return nil, errors.New("the script stopped before its end")
-	}
-	return lines[:len(lines)-1], nil
+	return lines, nil
 }
 
 // decode reads text a script printed in base64, as it prints every string
@@ -255,6 +333,188 @@ func values(lines []string, key string) []string {
 	return out
 }
 
+// keyed sorts lines by their keys, each line being a key, "=" and a value.
+// A line that is not of that form, or whose key is not one of keys, is an
+// error: a script's output is used only when every line of it is one the
+// script is written to print.
+func keyed(lines []string, keys ...string) (map[string][]string, error) {
+	out := map[string][]string{}
+	for _, line := range lines {
+		key, value, ok := strings.Cut(line, "=")
+		if !ok || !slices.Contains(keys, key) {
+			return nil, errLine
+		}
+		out[key] = append(out[key], value)
+	}
+	return out, nil
+}
+
+// text reads one string a script printed in base64, strictly.
+func text(field string) (string, error) {
+	raw, err := base64.StdEncoding.Strict().DecodeString(field)
+	if err != nil || !utf8.Valid(raw) {
+		return "", errors.New("the script printed text that could not be read")
+	}
+	return string(raw), nil
+}
+
+// switchType is the form of the host's word for a switch's type.
+var switchType = regexp.MustCompile(`^[A-Za-z]{1,32}$`)
+
+// strictSwitch reads a switch a script printed as fields: an Id that is a
+// GUID, a type that is one word, and a name.
+func strictSwitch(fields []string) (Switch, error) {
+	if len(fields) != 3 || !protocol.ValidSwitchID(fields[0]) ||
+		!switchType.MatchString(fields[1]) {
+		return Switch{}, errSwitchLine
+	}
+	name, err := text(fields[2])
+	if err != nil {
+		return Switch{}, err
+	}
+	return Switch{ID: fields[0], Type: fields[1], Name: name}, nil
+}
+
+// strictNATs reads the NATs a script printed.
+func strictNATs(vals []string) ([]NAT, error) {
+	var out []NAT
+	for _, v := range vals {
+		f := strings.Split(v, "\t")
+		if len(f) != 2 {
+			return nil, errors.New("the script printed a NAT it could not describe")
+		}
+		name, err := text(f[0])
+		if err != nil {
+			return nil, err
+		}
+		prefix, err := text(f[1])
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, NAT{Name: name, Prefix: prefix})
+	}
+	return out, nil
+}
+
+// switchesAfter reads the switches a removing script printed from its read
+// after the removal: each must be the switch with the Id that was asked.
+func switchesAfter(vals []string, id string) ([]Switch, error) {
+	var out []Switch
+	for _, v := range vals {
+		sw, err := strictSwitch(strings.Split(v, "\t"))
+		if err != nil {
+			return nil, err
+		}
+		if sw.ID != id {
+			return nil, errOtherSwitch
+		}
+		out = append(out, sw)
+	}
+	return out, nil
+}
+
+// removalFailed is the error a removing script printed for its removal,
+// nil when it printed none.
+func removalFailed(vals []string) (error, error) {
+	switch len(vals) {
+	case 0:
+		return nil, nil
+	case 1:
+		msg, err := text(vals[0])
+		if err != nil {
+			return nil, err
+		}
+		return errors.New(msg), nil
+	}
+	return nil, errors.New("the script printed more than one failure")
+}
+
+// parseReading reads what scriptReadNetwork printed. Every line must be
+// one of its four kinds and well formed, exactly one count is printed, and
+// an address is taken only for a switch the same output matched to the
+// NAT's name.
+func parseReading(lines []string) (Reading, error) {
+	by, err := keyed(lines, "SWITCH", "COUNT", "NAT", "ADDR")
+	if err != nil {
+		return Reading{}, err
+	}
+	reading := Reading{Addresses: map[string][]string{}}
+	if err := reading.switches(by["SWITCH"]); err != nil {
+		return Reading{}, err
+	}
+	if n := len(by["COUNT"]); n != 1 {
+		return Reading{}, fmt.Errorf("the script printed %d counts, expected 1", n)
+	}
+	if reading.BuildSwitches, err = count(by["COUNT"][0]); err != nil {
+		return Reading{}, err
+	}
+	if reading.NATs, err = strictNATs(by["NAT"]); err != nil {
+		return Reading{}, err
+	}
+	if err := reading.addresses(by["ADDR"]); err != nil {
+		return Reading{}, err
+	}
+	return reading, nil
+}
+
+// switches reads the switches of a read: each once, with the name the
+// host matched it to, if any.
+func (reading *Reading) switches(vals []string) error {
+	seen := map[string]bool{}
+	for _, v := range vals {
+		f := strings.Split(v, "\t")
+		if len(f) != 4 {
+			return errSwitchLine
+		}
+		sw, err := strictSwitch(f[:3])
+		if err != nil {
+			return err
+		}
+		if seen[sw.ID] {
+			return errors.New("the script printed one switch Id twice")
+		}
+		seen[sw.ID] = true
+		reading.Switches = append(reading.Switches, sw)
+		switch f[3] {
+		case "none":
+		case "build":
+			reading.Build = append(reading.Build, sw)
+		case "nat":
+			reading.NAT = append(reading.NAT, sw)
+			reading.Addresses[sw.ID] = nil
+		default:
+			return errSwitchLine
+		}
+	}
+	return nil
+}
+
+// addresses reads the addresses of a read: each is an address, under the
+// Id of a switch the read matched to the NAT's name.
+func (reading *Reading) addresses(vals []string) error {
+	for _, v := range vals {
+		id, addr, ok := strings.Cut(v, "\t")
+		if _, known := reading.Addresses[id]; !ok || !known {
+			return errors.New("the script printed an address of no switch of the NAT")
+		}
+		if _, err := netip.ParseAddr(addr); err != nil {
+			return errors.New("the script printed an address that is not one")
+		}
+		reading.Addresses[id] = append(reading.Addresses[id], addr)
+	}
+	return nil
+}
+
+// digits is the form of a count: no sign, no space, at most nine digits.
+var digits = regexp.MustCompile(`^[0-9]{1,9}$`)
+
+func count(v string) (int, error) {
+	if !digits.MatchString(v) {
+		return 0, errors.New("the script printed a count that is not a number")
+	}
+	return strconv.Atoi(v)
+}
+
 func parseSwitches(lines []string) ([]Switch, error) {
 	var out []Switch
 	for _, v := range values(lines, "SWITCH") {
@@ -267,16 +527,13 @@ func parseSwitches(lines []string) ([]Switch, error) {
 	return out, nil
 }
 
-func parseCount(lines []string, key string) (int, error) {
-	v := values(lines, key)
-	if len(v) != 1 {
-		return 0, fmt.Errorf("the script printed %d counts, expected 1", len(v))
+// ReadNetwork implements Host.
+func (p *PowerShell) ReadNetwork(ctx context.Context, build, nat string) (Reading, error) {
+	lines, err := p.run(ctx, scriptReadNetwork, map[string]string{"BUILD": build, "NAT": nat})
+	if err != nil {
+		return Reading{}, err
 	}
-	n, err := strconv.Atoi(v[0])
-	if err != nil || n < 0 {
-		return 0, errors.New("the script printed a count that is not a number")
-	}
-	return n, nil
+	return parseReading(lines)
 }
 
 // SwitchesNamed implements Host.
@@ -286,24 +543,6 @@ func (p *PowerShell) SwitchesNamed(ctx context.Context, name string) ([]Switch, 
 		return nil, err
 	}
 	return parseSwitches(lines)
-}
-
-// SwitchByID implements Host.
-func (p *PowerShell) SwitchByID(ctx context.Context, id string) ([]Switch, error) {
-	lines, err := p.run(ctx, scriptSwitchByID, map[string]string{"ID": id})
-	if err != nil {
-		return nil, err
-	}
-	return parseSwitches(lines)
-}
-
-// CountBuildSwitches implements Host.
-func (p *PowerShell) CountBuildSwitches(ctx context.Context) (int, error) {
-	lines, err := p.run(ctx, scriptCountBuildSwitches, nil)
-	if err != nil {
-		return 0, err
-	}
-	return parseCount(lines, "COUNT")
 }
 
 // NATs implements Host.
@@ -321,15 +560,6 @@ func (p *PowerShell) NATs(ctx context.Context) ([]NAT, error) {
 		out = append(out, NAT{Name: decode(name), Prefix: decode(prefix)})
 	}
 	return out, nil
-}
-
-// HostAddresses implements Host.
-func (p *PowerShell) HostAddresses(ctx context.Context, switchID string) ([]string, error) {
-	lines, err := p.run(ctx, scriptHostAddresses, map[string]string{"ID": switchID})
-	if err != nil {
-		return nil, err
-	}
-	return values(lines, "ADDR"), nil
 }
 
 // CreateSwitch implements Host.
@@ -365,26 +595,67 @@ func (p *PowerShell) CreateNAT(ctx context.Context, name, prefix string) error {
 }
 
 // RemoveNAT implements Host.
-func (p *PowerShell) RemoveNAT(ctx context.Context, name string) error {
-	_, err := p.run(ctx, scriptRemoveNAT, map[string]string{"NAME": name})
-	return err
+func (p *PowerShell) RemoveNAT(ctx context.Context, name string) ([]NAT, error) {
+	lines, err := p.run(ctx, scriptRemoveNAT, map[string]string{"NAME": name})
+	if err != nil {
+		return nil, err
+	}
+	by, err := keyed(lines, "FAILED", "NAT")
+	if err != nil {
+		return nil, err
+	}
+	if _, err := removalFailed(by["FAILED"]); err != nil {
+		return nil, err
+	}
+	return strictNATs(by["NAT"])
 }
 
 // RemoveSwitch implements Host.
-func (p *PowerShell) RemoveSwitch(ctx context.Context, id string) error {
-	_, err := p.run(ctx, scriptRemoveSwitch, map[string]string{"ID": id})
-	return err
+func (p *PowerShell) RemoveSwitch(ctx context.Context, id string) ([]Switch, error) {
+	lines, err := p.run(ctx, scriptRemoveSwitch, map[string]string{"ID": id})
+	if err != nil {
+		return nil, err
+	}
+	by, err := keyed(lines, "FAILED", "SWITCH")
+	if err != nil {
+		return nil, err
+	}
+	if _, err := removalFailed(by["FAILED"]); err != nil {
+		return nil, err
+	}
+	return switchesAfter(by["SWITCH"], id)
 }
 
 // RemoveSwitchIfFree implements Host. A switch that is already gone prints
-// no count, and nothing is attached to it.
-func (p *PowerShell) RemoveSwitchIfFree(ctx context.Context, id string) (int, error) {
-	lines, err := p.run(ctx, scriptRemoveSwitchIfFree, map[string]string{"ID": id})
+// no count, and nothing is attached to it. When the script failed after
+// its removal did, the removal's error is returned beside the script's.
+func (p *PowerShell) RemoveSwitchIfFree(ctx context.Context, id string) (Removal, error) {
+	lines, scriptErr := p.output(ctx, scriptRemoveSwitchIfFree, map[string]string{"ID": id})
+	if ctx.Err() != nil {
+		return Removal{}, ctx.Err()
+	}
+	by, err := keyed(lines, "ATTACHED", "FAILED", "SWITCH")
 	if err != nil {
-		return 0, err
+		return Removal{}, errors.Join(scriptErr, err)
 	}
-	if len(values(lines, "ATTACHED")) == 0 {
-		return 0, nil
+	var removal Removal
+	if removal.Failed, err = removalFailed(by["FAILED"]); err != nil {
+		return Removal{}, errors.Join(scriptErr, err)
 	}
-	return parseCount(lines, "ATTACHED")
+	if scriptErr != nil {
+		return removal, scriptErr
+	}
+	switch len(by["ATTACHED"]) {
+	case 0:
+	case 1:
+		if removal.Attached, err = count(by["ATTACHED"][0]); err != nil {
+			return Removal{}, err
+		}
+	default:
+		return Removal{}, errors.New("the script printed more than one count")
+	}
+	if removal.After, err = switchesAfter(by["SWITCH"], id); err != nil {
+		return Removal{}, err
+	}
+	return removal, nil
 }

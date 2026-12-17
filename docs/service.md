@@ -280,6 +280,21 @@ are matched whole against strict patterns before any use, and reach a
 script only as environment variables it reads as data. The specification
 says more under "How a value reaches the host".
 
+Each call to the host starts PowerShell once, and the time of a request is
+mostly those starts. An `ensure_network` is three: one script reads
+everything the request is judged by, one creates the build switch, and the
+same read again gives the answer. It is two when the build switch is there
+already, and six the one time the service's own NAT is made. A
+`teardown_network` is two: one script reads the switch, and one counts its
+adapters, removes it and reads the host again; it is one when the switch
+is absent or refused. A request that fails after it created something adds
+one start for each thing it removes. Event 10 gives the time each request
+took.
+
+When the host cannot be read, the `host_failed` message says which read
+failed: `read the switches`, `read the NATs`, `read the host addresses of
+<the NAT>`, or `read the network` when that is not known.
+
 ## A release
 
 A release is a GitHub release named for its tag, `service/v<version>`,
