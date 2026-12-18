@@ -72,6 +72,81 @@ jobs:
           go-version-file: go.mod
       - run: make build
       - run: dist\warden-hyperv-service.exe version
+      - run: dist\warden-driver-hyperv.exe describe
+      - run: go version -m internal\hyperv\executor\warden-io-windows-amd64.exe
+      - run: go version -m dist\warden-hyperv-service.exe
+      - run: go test -tags executor ./internal/hyperv/executor
+      - name: the embedded executor is built from the pinned core
+        shell: bash
+        run: |
+          core=github.com/buildwarden/buildwarden
+          want=$(go list -m -f '{{.Version}}' "$core")
+          got=$(go version -m internal/hyperv/executor/warden-io-windows-amd64.exe |
+            awk -v m="$core" '($1 == "mod" || $1 == "dep") && $2 == m { print $3 }')
+          echo "pinned $want, embedded $got"
+          test -n "$want" && test "$got" = "$want"
+      - name: describe names a version
+        shell: bash
+        run: dist/warden-driver-hyperv.exe describe | jq -e '.version != ""'
+      - run: make warden
+      - name: the pinned warden finds the driver beside it
+        shell: bash
+        run: |
+          dist/warden.exe driver list --json | tee list.json
+          jq -e '[.. | strings | select(test("warden-driver-hyperv\\.exe$"))] | length > 0' list.json
+      # A hosted runner has no network service, so doctor is blocked and its
+      # exit code is not read. The Guest executor row is one only the driver
+      # prints: warden accepted the driver's describe and called it.
+      - name: doctor through the pinned warden
+        shell: bash
+        run: |
+          pin=$(go list -m -f '{{.Version}}' github.com/buildwarden/buildwarden)
+          dist/warden.exe doctor --driver hyperv | tee doctor.txt || true
+          grep -F "embedded, buildwarden $pin" doctor.txt | grep -q '^Guest executor '
+
+  # The driver contract's static tier, from the pinned core's suite, against
+  # the driver this change builds.
+  conformance-static:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: make build
+      - run: make conformance-static
+
+  # The relay boot disk, built by this repository's recipe against the real
+  # mirror, and the recipe's own tests. Nothing is uploaded, and the disk is
+  # not booted here.
+  relay-disk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: sh tools/relay-disk/recipe_test.sh
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q binutils systemd-boot-efi mtools gdisk qemu-utils
+      - run: tools/relay-disk/make-disk.sh --tools
+      - run: make relay-disk
+      - name: The disk and its two stamps
+        run: |
+          test -f dist/hyperv-relay-boot.vhdx
+          test -f dist/hyperv-relay-boot.link-channel
+          test -f dist/hyperv-relay-boot.source
+          qemu-img info dist/hyperv-relay-boot.vhdx | grep -x 'file format: vhdx'
+      - run: make relay-disk-check
+      # Information only: a newer build of a locked input does not fail a change.
+      - run: tools/relay-disk/lock-inputs.sh --check || true
 
   # What a release builds (release-service.yml), on every pull request: the
   # tag check's own test, then the archive and its checksum. Nothing is
@@ -91,9 +166,14 @@ jobs:
       - run: sha256sum -c warden-hyperv-service_0.0.0_windows_amd64.zip.sha256
         working-directory: dist
       - run: unzip -l dist/warden-hyperv-service_0.0.0_windows_amd64.zip
+      - run: sh .github/scripts/module-check_test.sh
+      - run: sh .github/scripts/driver-archive.sh 0.0.0
+      - run: sha256sum -c warden-driver-hyperv_0.0.0_windows_amd64.zip.sha256
+        working-directory: dist
+      - run: unzip -l dist/warden-driver-hyperv_0.0.0_windows_amd64.zip
 
   ci-ok:
-    needs: [lint, test, build, release-build]
+    needs: [lint, test, build, conformance-static, relay-disk, release-build]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5

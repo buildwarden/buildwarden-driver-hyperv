@@ -1,0 +1,9 @@
+alpine-minirootfs.tar.gz 8cba1ea3e8b500ea986a313d8eecf3d5952a2a0d23a69117bb81c023d9ceac05 https://dl-cdn.alpinelinux.org/alpine/v3.21/releases/x86_64/alpine-minirootfs-3.21.7-x86_64.tar.gz
+linux-virt.apk 9b7196c3b70bde14650e816913cbcf033c83694ec11882a597ff78daed8ef9ed https://dl-cdn.alpinelinux.org/alpine/v3.21/main/x86_64/linux-virt-6.12.120-r0.apk
+iptables.apk 659b088f780c9dca88b70587f87f6aa24582ca75008986b5913220b67e3cebef https://dl-cdn.alpinelinux.org/alpine/v3.21/main/x86_64/iptables-1.8.11-r1.apk
+iptables-legacy.apk 367348f55f39b11c0b262f605fe64fd846671e21d254ac985b77e78fff592c9e https://dl-cdn.alpinelinux.org/alpine/v3.21/main/x86_64/iptables-legacy-1.8.11-r1.apk
+libxtables.apk 7bf83828c8c1c0b7b08aff38fdd2d11829fa77c7a750e6224b0b30fae0aecc0e https://dl-cdn.alpinelinux.org/alpine/v3.21/main/x86_64/libxtables-1.8.11-r1.apk
+libip4tc.apk a4129a1c4a46fc4913431a9c590464a738389e62136de7aaa29e4519f1564cae https://dl-cdn.alpinelinux.org/alpine/v3.21/main/x86_64/libip4tc-1.8.11-r1.apk
+libip6tc.apk 1289497b40741334409ce1b671612404511b0560daf7d36807660402839c0367 https://dl-cdn.alpinelinux.org/alpine/v3.21/main/x86_64/libip6tc-1.8.11-r1.apk
+libmnl.apk 0de58a7968c96825f7ad1205ae0d18dd4d96c37db9dca31fee4727f6b08bc308 https://dl-cdn.alpinelinux.org/alpine/v3.21/main/x86_64/libmnl-1.0.5-r2.apk
+libnftnl.apk de4048171138081548e581221d1b4642f07a6a638681b5db481b0edd54ba51b2 https://dl-cdn.alpinelinux.org/alpine/v3.21/main/x86_64/libnftnl-1.2.8-r0.apk

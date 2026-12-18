@@ -12,9 +12,17 @@ platform_gate:
   command: [make, lint]
 toolchain_check: [go, version]
 native:
+  # Runs in the machine's clone at the trunk: fetches the pin's modules and
+  # warms the build cache. A round's binaries are built in the item's
+  # worktree by the commands AGENTS.md names.
+  prepare:
+    windows-hyperv:
+      - [make, build]
+      - [make, warden]
   check:
     windows-hyperv:
       - [sc.exe, query, vmms]
+      - [tools/relay-disk/make-disk.sh, --tools]
   unaffected:
     windows-hyperv: [docs/, .github/, README.md, AGENTS.md, CLAUDE.md, LICENSE,
                      loop-profile.yaml]
@@ -24,4 +32,7 @@ triggers:
   # decides what make lint and the build do.
   security: [cmd/, internal/, tools/, specs/, .github/, Makefile,
              .golangci.yml, go.mod, go.sum, loop-profile.yaml]
-  surface: [cmd/, docs/]
+  # The driver's flags and settings keys are declared in command.go and
+  # settings.go, not under cmd/, which holds only each binary's entry.
+  surface: [cmd/, internal/hyperv/command.go, internal/hyperv/settings.go,
+            docs/]

@@ -5,7 +5,9 @@
 #                                                               docs/service.md
 #   warden-hyperv-service_<version>_windows_amd64.zip.sha256   its checksum
 # The binary is windows/amd64, without cgo, with -trimpath and the version
-# set at link time. It fetches public Go modules and nothing else. The
+# set at link time, and is refused when any module but golang.org/x/sys and
+# github.com/Microsoft/go-winio is linked into it (service-deps.sh). It
+# fetches public Go modules and nothing else. The
 # release workflow and CI's release-build job both run it; it publishes
 # nothing.
 set -eu
@@ -18,6 +20,7 @@ mkdir -p "$stage"
 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath \
 	-ldflags "-X main.version=$version" \
 	-o "$stage/warden-hyperv-service.exe" ./cmd/warden-hyperv-service
+sh "$(dirname "$0")/service-deps.sh" "$stage/warden-hyperv-service.exe"
 cp LICENSE "$stage/LICENSE"
 cp docs/service.md "$stage/service.md"
 
