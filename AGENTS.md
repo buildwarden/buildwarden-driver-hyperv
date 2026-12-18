@@ -80,3 +80,9 @@ Installing a service needs an elevated shell, so the round is attended.
   cases say, and undoes every change by its end: the last case, the
   uninstall and the comparison with what the first case recorded, runs
   after a pass and after a failure.
+- A case that times the service runs
+  [`tools/native/service-timing.ps1`](tools/native/service-timing.ps1),
+  from the session's shell, between the install and the uninstall: one
+  `ensure_network`, one `teardown_network` and two requests at once,
+  through `warden-hyperv-service.exe request`, with the service's own time
+  for each from event 10. Its header says what it needs and what it makes.

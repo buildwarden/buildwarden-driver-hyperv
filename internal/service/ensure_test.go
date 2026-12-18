@@ -29,11 +29,11 @@ func TestEnsureOnAnEmptyHost(t *testing.T) {
 		n.HostIP != "192.168.240.7" {
 		t.Errorf("got %+v", n)
 	}
-	sws, _ := host.SwitchByID(t.Context(), n.BuildSwitchID)
+	sws := host.byID(n.BuildSwitchID)
 	if len(sws) != 1 || sws[0].Type != TypePrivate || sws[0].Name != n.BuildSwitch {
 		t.Errorf("build_switch_id names %v", sws)
 	}
-	sws, _ = host.SwitchByID(t.Context(), n.NATSwitchID)
+	sws = host.byID(n.NATSwitchID)
 	if len(sws) != 1 || sws[0].Type != TypeInternal || sws[0].Name != protocol.ServiceNAT {
 		t.Errorf("nat_switch_id names %v", sws)
 	}
@@ -212,7 +212,7 @@ func TestEnsureRollsBack(t *testing.T) {
 			if host.snapshot() != before {
 				t.Errorf("the host is %s, was %s", host.snapshot(), before)
 			}
-			if sws, _ := host.SwitchByID(t.Context(), other); len(sws) != 1 {
+			if sws := host.byID(other); len(sws) != 1 {
 				t.Error("the rollback removed a switch the request did not create")
 			}
 		})
