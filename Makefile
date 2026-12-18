@@ -35,7 +35,7 @@ WINDOWS := GOOS=windows GOARCH=amd64 CGO_ENABLED=0
 
 .PHONY: build executor driver service warden relay relay-disk relay-disk-check \
 	conformance conformance-static conformance-smoke conformance-qualification \
-	windows-host pin-core test test-live lint
+	windows-host build-link pin-core test test-live lint
 
 # dist/warden-driver-hyperv.exe and dist/warden-hyperv-service.exe.
 build: driver service
@@ -98,6 +98,27 @@ conformance-smoke: windows-host conformance
 
 conformance-qualification: windows-host conformance
 	$(CONFORMANCE) --guest windows --exit-script tools/conformance/exited.ps1
+
+# The build link's native program (tools/build-link) and its guest probe,
+# both windows/amd64, then the program: DRV-83's cases 1 to 4 in one
+# configuration, the service's NAT, or BUILD_LINK_NETWORK's durable network.
+# Its evidence goes under BUILD_LINK_OUT, else
+# dist\build-link-evidence\<UTC time>. It runs dist/warden.exe (make warden)
+# with the driver and the relay disk beside it (make build, make relay-disk).
+# The program exits 0, 1 (a line failed) or 2 (it could not start), and make
+# names that exit when it is not 0.
+BUILD_LINK_OUT ?=
+BUILD_LINK_NETWORK ?=
+
+build-link:
+	$(WINDOWS) go build -trimpath -o dist/build-link.exe ./tools/build-link
+	$(WINDOWS) go build -trimpath -o dist/build-link-probe.exe ./tools/build-link/probe
+	@test "$$(go env GOHOSTOS)" = windows || { \
+		echo "build-link runs only on a Windows host with Hyper-V (hyperv builds);" \
+			"make test and make lint run on any host" >&2; \
+		exit 2; }
+	dist/build-link.exe -dist dist $(if $(BUILD_LINK_OUT),-out $(BUILD_LINK_OUT)) \
+		$(if $(BUILD_LINK_NETWORK),-network $(BUILD_LINK_NETWORK))
 
 # Moves the pin, the only way it moves: make pin-core CORE_TAG=v0.7.0.
 pin-core:

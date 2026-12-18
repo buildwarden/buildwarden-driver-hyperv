@@ -85,6 +85,9 @@ the driver which NAT the relay's upstream uses:
   shell. A host that already has another NAT needs this: the service makes
   its own only on a host with none.
 
+What answers a build on either NAT, and what it rests on, is in "The build
+link".
+
 A network name is 1 to 32 lowercase letters, digits and inner hyphens, and
 is neither `warden-<8 characters>` nor `buildwarden-hyperv-service`. A name
 outside that is refused by `build`, `doctor` and `setup` alike. A network made
@@ -121,13 +124,15 @@ for `host_failed` and `internal`.
 ## A build
 
 The driver checks, in order: the settings; the relay disk, the executor,
-the cache and the prepared image; the account's token; the service; and
-then, in one read, the host (the hypervisor, the NAT the build would use,
-the resolvers). The first check that fails refuses the build before anything
-exists. Then it saves the build's state file, makes the work directory, asks
-the service for the network, starts the relay VM (`warden-relay-<id>`), and,
-once `warden` has claimed the relay, the build VM (`warden-build-<id>`), on a
-segment that holds exactly those two VMs.
+the cache and the prepared image; the account's token; the chain of an
+`--image`; the service; and then, in one read, the host (the hypervisor, the
+NAT the build would use, the resolvers). The first check that fails refuses
+the build before anything exists. Then it saves the build's state file, makes
+the work directory, asks the service for the network (refusing a switch the
+service found rather than created), starts the relay VM
+(`warden-relay-<id>`), and, once `warden` has claimed the relay, the build VM
+(`warden-build-<id>`), with no COM port and no integration service on, read
+back before it starts, on a segment that holds exactly those two VMs.
 
 At the end it removes both VMs, asks the service to remove the switch, and
 removes the work directory, in that order, and reads each result. Anything
@@ -140,6 +145,87 @@ it in a kill, and the reap that follows has the same 50 seconds.
 
 `--keep-vms` leaves the VMs, their disks, the work directory and the switch
 `warden-<id>`, and lists them; `warden clean --driver hyperv` removes them.
+
+## The build link
+
+Only the build's own relay answers the build (DRV-79). On this driver that
+holds **by construction** (DRV-80) in both configurations it has, the
+service's NAT and a durable network's NAT: every part of the build VM's paths
+is made for its build and removed at its teardown. There is no part that
+rests on the host's or the operator's configuration, so no per-build check
+of one and no `doctor` row of one, and `doctor` needs no privilege beyond
+the Hyper-V Administrators membership every build needs. Network slots and
+an in-process network are the Hyper-V driver linked into `warden`, not this
+driver: it has neither.
+
+What the words mean here:
+
+- **The host** is the Windows machine: every address it holds (its LAN
+  addresses, its vNIC on the NAT, loopback), every process on it, its named
+  pipes, and the services it registers for Hyper-V sockets.
+- **Another build** is another hyperv build's relay VM, build VM, switch
+  `warden-<id>` and work directory, whether it runs alongside, ran before or
+  was kept with `--keep-vms` (which leaves both its VMs running, its relay
+  on the shared NAT).
+- **The build VM's paths** are its one network adapter, on its own Private
+  switch `warden-<id>` whose only other adapter is its relay VM's first; its
+  disks, a differencing overlay over a layer no build writes, and its seed
+  ISO; and the VMBus devices every Hyper-V VM has, Hyper-V sockets among them.
+
+How each is made for the build:
+
+- **No COM port.** The build VM's COM ports are wired to nothing on the
+  host; the guest's writes to COM1 are best effort, so a build runs the same.
+  A boot that fails is read from `build-output.log`, and the disk kept with
+  `--keep-vms`. The relay VM keeps its COM1: it is the relay's console, and
+  its init reads nothing from it.
+- **No integration service.** Every integration service Hyper-V lists for
+  the build VM (Guest Service Interface, Heartbeat, Key-Value Pair Exchange,
+  Shutdown, Time Synchronization, VSS, and any other) is disabled at its
+  creation and read back before it starts; one that is on is a defect and
+  the VM is not started. The guest keeps the clock its firmware took at
+  boot. The prepare VM, which runs outside any build, keeps its services.
+- **Only a switch made for it.** A build whose switch `warden-<id>` the
+  service found rather than created is refused before any VM; the check at
+  the build VM's start (one Private switch, exactly the two VMs) stays.
+- **No other build's disk.** The chain of an `--image` is read before
+  anything exists, and refused where an element is not on a local volume (a
+  share is served by an endpoint beyond the relay) or lies, links resolved,
+  in a hyperv build's work directory `warden-hyperv-<id>-*`, running or kept
+  (its overlay holds what that build wrote).
+
+Two things the driver cannot make per build, each named, and why neither is
+a part:
+
+- **The NAT's Internal switch** is the relay VM's upstream, as QEMU's user
+  network is a qemu relay VM's. No build VM's adapter is on it: every relay's
+  second adapter is, with the host's vNIC and every other build's relay, kept
+  ones running. The relay disk's init accepts on that adapter only
+  established traffic and new TCP 8301, and the claim listener closes once
+  answered, so a claimed relay answers nothing another relay dials; in the
+  window before another build's claim, that relay's claim listener answers
+  and asks for its token. This rests on every VM on the NAT being a relay
+  whose init drops new upstream flows: a VM that is not one, or a relay from
+  an older disk (the linked driver's, sharing the NAT), can answer a build
+  through its relay with nothing checked or refused.
+- **Hyper-V sockets** are a channel the hypervisor gives every VM, as the
+  virtual Mac's platform devices are vz's; no VM setting removes them. A VM
+  reaches a host service on them only when the host registers it under
+  `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Virtualization\GuestCommunicationServices`
+  and a host process listens on it. A host whose software does both (Docker
+  Desktop's Hyper-V backend, for one) can answer a build there, with nothing
+  checked or refused.
+
+The relay's limit: through its relay a build reaches the host's vNIC on the
+NAT, the LAN and 169.254.169.254, each recorded in its ledger, since a
+vm-mode relay refuses only its own build link. That is the relay's, not this
+driver's. Hyper-V's management (VMConnect, the synthetic keyboard, connecting
+an adapter) is the control of the build's own user over its VMs, as a process
+of the same user is on qemu; it is no path that answers a build.
+
+It is validated natively on `windows-hyperv` with `make build-link`, in both
+configurations; each run's evidence names the host's Windows build and the
+guest's image.
 
 ## What can stay, and how it is removed
 
@@ -227,6 +313,7 @@ The cache and the images:
 | `no Hyper-V build-guest image` | `warden image prepare --driver hyperv --source <eval-image-url-or-path>`, or pass `--image <prepared disk>` |
 | `prepared Hyper-V image chain is incomplete: <file> is missing (was it moved or deleted?)`, `prepared Hyper-V image chain: <error>` | `warden image prepare --driver hyperv` |
 | `the image "<file>" is neither a .vhd nor a .vhdx; Hyper-V boots no other format`, `the image "<file>" cannot be read: <error>` | pass `--image` a prepared `.vhd` (generation 1) or `.vhdx` (generation 2) this account can read, or none to use the prepared base |
+| `the image "<file>" has <element> in its chain, which is not on a local volume`, `the image "<file>" has <element> in its chain, which is in the work directory of hyperv build <id>`, `the chain of the image "<file>" cannot be read: <error>` | pass `--image` a prepared disk whose chain is on a local volume and outside any build's work directory, or none to use the prepared base |
 | `the hyperv driver prepares no <os> image` | ask for the os `windows` |
 | `[driver.hyperv] windows_image_update = "<value>"` | set it to `auto` or `reuse` |
 | `no default download for "<name>"` | `warden image prepare --driver hyperv --source <url-or-path>`, or set `[driver.hyperv] windows_image` |
@@ -249,6 +336,8 @@ The network of a build, beside the service's states and refusals above:
 | `the Hyper-V network service's answer for the network of build <id> is not one this driver reads: <error>` (a line came back that is not a response of protocol 3, or is longer than one may be) | install the `warden-hyperv-service.exe` that matches this driver: from an elevated shell, `warden-hyperv-service.exe uninstall`, then `install` with that file |
 | `the service answered with the switch <name> and the NAT <name>; this build asked for <name> and <name>`, a refusal with a code that is no answer to what was asked | a defect of the driver: report it at the driver repository's issues |
 | a refusal ending `; the switch warden-<id> may remain` | its own fix, then `warden clean --driver hyperv` |
+| `the switch warden-<id> was on the host before this build asked for its network; a build uses only a switch made for it, and nothing of it was started` | remove that switch once nothing uses it (`warden-hyperv-service.exe request teardown_network --build-id <id>`), then build again |
+| `the build VM warden-build-<id> reads back with the integration services <names> on and the COM ports <names> wired to the host; it was not started` | a defect of the driver: report it at the driver repository's issues |
 | `the build's switch warden-<id> is no longer on the host under the Id the service gave`, `... is <type>, not Private`, `... must hold exactly <relay VM> and <build VM>; it holds: <VMs>` (each ends `the build VM was not started`) | no fix is printed: the build fails before its VM starts. Build again; if a VM that is not the build's is named, disconnect it from that switch |
 
 `setup`:

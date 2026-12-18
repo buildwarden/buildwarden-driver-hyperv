@@ -14,9 +14,26 @@ type fakeProv struct {
 	start       atomic.Int32
 	remove      atomic.Int32
 	notes       map[string]string
+	// vms is every VMSpec CreateVM was given; channels is what HostChannels
+	// reads back; chains is each disk's chain, the disk alone when absent.
+	vms      []VMSpec
+	channels HostChannels
+	chains   map[string][]string
 }
 
-func (f *fakeProv) CreateVM(context.Context, VMSpec) error { return nil }
+func (f *fakeProv) CreateVM(_ context.Context, spec VMSpec) error {
+	f.vms = append(f.vms, spec)
+	return nil
+}
+func (f *fakeProv) HostChannels(context.Context, string) (HostChannels, error) {
+	return f.channels, nil
+}
+func (f *fakeProv) DiskChain(_ context.Context, disk string) ([]string, error) {
+	if c, ok := f.chains[disk]; ok {
+		return c, nil
+	}
+	return []string{disk}, nil
+}
 func (f *fakeProv) CreateRelayVM(context.Context, RelayVMSpec) error {
 	f.createRelay.Add(1)
 	return nil
