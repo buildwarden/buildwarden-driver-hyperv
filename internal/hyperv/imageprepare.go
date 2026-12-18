@@ -18,8 +18,9 @@ import (
 // for new media unless windows_image_update is "reuse", a failed check
 // only warns, and a base registered from a local path is never replaced
 // unless the configuration names another. It needs no network and never
-// asks the network service. When another prepare holds the host's lock it
-// prepares nothing and returns no path.
+// asks the network service. It holds the host's prepare lock from before
+// the fetch to the end; when another prepare holds that lock it fetches
+// nothing, prepares nothing and returns no path.
 func (d *Driver) Prepare(ctx context.Context, req *drivercmd.PrepareRequest) (string,
 	error) {
 	if req.OS != imageOS {
@@ -54,11 +55,25 @@ func (d *Driver) Prepare(ctx context.Context, req *drivercmd.PrepareRequest) (st
 		return "", driver.Fixable(`set it to "auto" or "reuse"`, "%s = %q",
 			"[driver.hyperv] windows_image_update", driver.EscapeOutside(o.update))
 	}
+	progress := stderrOf(req.Streams)
+	// The lock is taken before the store is read: the fetch replaces the
+	// base, so it runs under the same lock as the prepare that boots it.
+	unlock, err := lockPrepare()
+	if errors.Is(err, ErrPrepareRunning) {
+		fmt.Fprintln(progress, "An image prepare holds this host's "+prepareLockName+
+			" lock; nothing was prepared by this command.")
+		fmt.Fprintln(progress, "If it is this driver's, its layer becomes the active "+
+			"base when it ends: warden image list --driver hyperv")
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
 	st, err := s.status()
 	if err != nil {
 		return "", err
 	}
-	progress := stderrOf(req.Streams)
 	if src, fetch, tolerant := imageSource(o, st); fetch {
 		_, err := s.FetchEvalImage(ctx, FetchOptions{Name: name, URL: src,
 			SHA256: o.sha256, Force: o.force, Progress: progress})
@@ -74,13 +89,6 @@ func (d *Driver) Prepare(ctx context.Context, req *drivercmd.PrepareRequest) (st
 		func(workDir string) (string, string, error) {
 			return d.buildPrepareSeed(ctx, workDir)
 		}, PrepareOptions{KeepVM: keep, Progress: progress})
-	if errors.Is(err, ErrPrepareRunning) {
-		fmt.Fprintln(progress, "An image prepare holds this host's "+prepareLockName+
-			" lock; nothing was prepared by this command.")
-		fmt.Fprintln(progress, "If it is this driver's, its layer becomes the active "+
-			"base when it ends: warden image list --driver hyperv")
-		return "", nil
-	}
 	if err != nil {
 		return "", err
 	}

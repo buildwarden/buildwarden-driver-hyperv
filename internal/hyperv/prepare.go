@@ -55,23 +55,10 @@ type PreparedBase struct {
 	PreparedBy     string `json:"prepared_by"`
 }
 
-// PrepareBase prepares the active generalized base (VM lifecycle only;
-// prepare needs no host network).
-func (s store) PrepareBase(ctx context.Context, prov Provisioner, seed prepareSeedFunc,
-	opts PrepareOptions) (*PreparedBase, error) {
-	if err := checkDirVisible(filepath.Join(s.imagesDir(), "prepared"),
-		"the Hyper-V cache", cacheVisibleFix); err != nil {
-		return nil, err
-	}
-	return s.prepareBase(ctx, prov, seed, opts)
-}
-
-type prepareSeedFunc func(workDir string) (seedISO, seedDir string, err error)
-
-func (s store) prepareBase(
-	ctx context.Context, prov Provisioner, seed prepareSeedFunc, opts PrepareOptions,
-) (*PreparedBase, error) {
-	applyPrepareDefaults(&opts)
+// lockPrepare takes the host's prepare lock without waiting, and returns
+// ErrPrepareRunning when another prepare holds it. A prepare holds it from
+// before it fetches the base until its layer is recorded.
+func lockPrepare() (unlock func(), err error) {
 	unlock, ok, err := driver.TryHostLock(prepareLockName)
 	if err != nil {
 		return nil, err
@@ -79,7 +66,28 @@ func (s store) prepareBase(
 	if !ok {
 		return nil, ErrPrepareRunning
 	}
-	defer unlock()
+	return unlock, nil
+}
+
+// PrepareBase prepares the active generalized base (VM lifecycle only;
+// prepare needs no host network). The caller holds the prepare lock.
+func (s store) PrepareBase(ctx context.Context, prov Provisioner, seed prepareSeedFunc,
+	opts PrepareOptions) (*PreparedBase, error) {
+	if err := checkDirVisible(filepath.Join(s.imagesDir(), "prepared"),
+		"the Hyper-V cache", cacheVisibleFix); err != nil {
+		return nil, err
+	}
+	return s.prepareLocked(ctx, prov, seed, opts)
+}
+
+type prepareSeedFunc func(workDir string) (seedISO, seedDir string, err error)
+
+// prepareLocked is the prepare itself, under the prepare lock its caller
+// holds.
+func (s store) prepareLocked(
+	ctx context.Context, prov Provisioner, seed prepareSeedFunc, opts PrepareOptions,
+) (*PreparedBase, error) {
+	applyPrepareDefaults(&opts)
 	s.reapPrepareLeftovers(ctx, prov, opts.Progress)
 
 	base, err := s.activeGeneralizedBase()

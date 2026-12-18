@@ -94,6 +94,19 @@ func doneSteps(reportedAt string) []prepStep {
 	}
 }
 
+// prepareBase is a prepare as image prepare runs it after its fetch: the
+// prepare lock taken without waiting, then the prepare.
+func (s store) prepareBase(
+	ctx context.Context, prov Provisioner, seed prepareSeedFunc, opts PrepareOptions,
+) (*PreparedBase, error) {
+	unlock, err := lockPrepare()
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	return s.prepareLocked(ctx, prov, seed, opts)
+}
+
 var fastPrepare = PrepareOptions{Poll: time.Millisecond, Timeout: 5 * time.Second}
 
 func TestPrepareBaseRecordsActivePreparedLayer(t *testing.T) {

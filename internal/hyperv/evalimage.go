@@ -392,7 +392,8 @@ func downloadFileName(urlPath string) (string, error) {
 
 // downloadVerified streams url to dest.part while hashing, then atomically
 // renames to dest and writes a .sha256 integrity sidecar. Returns the hash and
-// byte count.
+// byte count. A download that fails at any step leaves no dest.part, and
+// the sidecar is written only once dest holds the bytes it names.
 func downloadVerified(
 	ctx context.Context, url, dest string, progress io.Writer,
 ) (string, int64, error) {
@@ -428,11 +429,12 @@ func downloadVerified(
 		return "", 0, closeErr
 	}
 	hash := hex.EncodeToString(h.Sum(nil))
-	if err := os.WriteFile(dest+".sha256", []byte(hash+"\n"), 0o644); err != nil {
+	if err := os.Rename(tmp, dest); err != nil {
 		_ = os.Remove(tmp)
 		return "", 0, err
 	}
-	if err := os.Rename(tmp, dest); err != nil {
+	if err := os.WriteFile(dest+".sha256", []byte(hash+"\n"), 0o644); err != nil {
+		_ = os.Remove(dest + ".sha256")
 		return "", 0, err
 	}
 	return hash, n, nil

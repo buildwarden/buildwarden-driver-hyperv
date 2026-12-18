@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// prepareVMPrefix names every prepare VM; prepareBase appends the stamp.
+// prepareVMPrefix names every prepare VM; a prepare appends the stamp.
 const prepareVMPrefix = "warden-prepare-"
 
 // reapPrepareLeftovers removes what an interrupted prepare left behind: its
@@ -69,7 +69,7 @@ func (s store) reapPreparedDir(ctx context.Context, prov Provisioner, progress i
 	}
 }
 
-// leftoverName reports whether a prepared-dir entry is something prepareBase
+// leftoverName reports whether a prepared-dir entry is something a prepare
 // creates: a work-* seed dir or a layer disk.
 func leftoverName(e os.DirEntry) bool {
 	n := strings.ToLower(e.Name())
