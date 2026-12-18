@@ -63,9 +63,10 @@ type StepError struct {
 func (e *StepError) Error() string { return e.Err.Error() }
 func (e *StepError) Unwrap() error { return e.Err }
 
-// Removal is what RemoveSwitchIfFree saw. Failed is the error of the count
-// or of the removal itself; After is the host read again afterwards, and is
-// what is believed.
+// Removal is what RemoveSwitchIfFree saw. Attached is the count, and is
+// returned with an error of the call too, when the count was taken before
+// it. Failed is the error of the count or of the removal itself; After is
+// the host read again after a removal, and is what is believed.
 type Removal struct {
 	Attached int
 	Failed   error
@@ -102,8 +103,8 @@ type Host interface {
 	// removal that failed is not an error of the call.
 	RemoveSwitch(ctx context.Context, id string) (after []Switch, err error)
 	// RemoveSwitchIfFree counts the VM network adapters attached to the
-	// switch with that Id, in any VM state, removes the switch in the same
-	// call when there are none, and reads the host again. An error names
-	// StepRead when the read after the removal is what failed.
+	// switch with that Id, in any VM state, and when there are none
+	// removes the switch in the same call and reads the host again. An
+	// error names StepRead when the read after the removal is what failed.
 	RemoveSwitchIfFree(ctx context.Context, id string) (Removal, error)
 }

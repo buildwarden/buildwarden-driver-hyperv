@@ -456,9 +456,10 @@ func withRemains(refusal *protocol.Error, remains, fixes []string) *protocol.Err
 
 // teardown is teardown_network: it removes the build's Private switch,
 // by Id, when no VM network adapter is attached to it, and nothing else.
-// It is two host calls: the read of the name, then the count, the removal
-// and the read after it. The answer is nil when the host could not be
-// read.
+// It is two host calls: the read of the name, then the count and, when
+// nothing is attached, the removal and the read after it. A count above
+// zero is in_use whatever else the call returned: nothing was removed. The
+// answer is nil when the host could not be read.
 func (r *run) teardown(
 	ctx context.Context, buildID string,
 ) (*protocol.Teardown, *protocol.Error) {
@@ -480,17 +481,17 @@ func (r *run) teardown(
 	removal, err := r.host.RemoveSwitchIfFree(ctx, sw.ID)
 	var step *StepError
 	switch {
+	case removal.Failed == nil && removal.Attached > 0:
+		r.rec.notRemoved = append(r.rec.notRemoved, "the switch "+name)
+		answer.Attached = &removal.Attached
+		return answer, protocol.Errorf(protocol.CodeInUse, inUseFix,
+			"the switch %s has %s attached", name, adapters(removal.Attached))
 	case err != nil && removal.Failed != nil:
 		return nil, r.fail("remove the switch "+name, removal.Failed)
 	case errors.As(err, &step) && step.Step == StepRead:
 		return nil, r.fail("read the switch "+name, err)
 	case err != nil:
 		return nil, r.fail("remove the switch "+name, err)
-	case removal.Failed == nil && removal.Attached > 0:
-		r.rec.notRemoved = append(r.rec.notRemoved, "the switch "+name)
-		answer.Attached = &removal.Attached
-		return answer, protocol.Errorf(protocol.CodeInUse, inUseFix,
-			"the switch %s has %s attached", name, adapters(removal.Attached))
 	case len(removal.After) == 0:
 		r.rec.removed = append(r.rec.removed, "the switch "+name)
 		answer.Result = protocol.ResultRemoved

@@ -240,6 +240,15 @@ func TestScriptsChangeOnlyWhatTheyAreFor(t *testing.T) {
 	if count < 0 || remove < count {
 		t.Error("the removal does not follow the count of the adapters in one script")
 	}
+	// For any other count the script removes nothing and does not read the
+	// host again: it ends with the count.
+	kept := strings.Index(scriptRemoveSwitchIfFree, `else { $free = $false }`)
+	guard := strings.Index(scriptRemoveSwitchIfFree, "if ($free) {\n$step = '"+StepRead+"'")
+	if !strings.Contains(scriptRemoveSwitchIfFree, "$free = $true\ntry {") ||
+		kept < remove || guard < kept ||
+		strings.Count(scriptRemoveSwitchIfFree, `Hyper-V\Get-VMSwitch`) != 2 {
+		t.Error("the read after the removal is not for a count of zero only")
+	}
 	// The read names its steps in the order it takes them, and reads each
 	// thing once.
 	order := []string{"$step = 'switches'", `Hyper-V\Get-VMSwitch`, "'COUNT='",
@@ -279,9 +288,9 @@ func TestScriptOutputIsParsed(t *testing.T) {
 	}
 
 	sw := "SWITCH=" + id + "\tPrivate\t" + b64("warden-k3v9x2ab") + "\r\n"
-	rec = &recorder{out: "ATTACHED=2\r\n" + sw + "DONE\r\n"}
+	rec = &recorder{out: "ATTACHED=2\r\nDONE\r\n"}
 	removal, err := rec.host().RemoveSwitchIfFree(ctx, id)
-	if err != nil || removal.Attached != 2 || removal.Failed != nil || len(removal.After) != 1 {
+	if err != nil || removal.Attached != 2 || removal.Failed != nil || len(removal.After) != 0 {
 		t.Errorf("attached: %+v %v", removal, err)
 	}
 	rec = &recorder{out: "ATTACHED=0\r\nFAILED=" + b64("Access is denied.") + "\r\n" + sw +
@@ -429,6 +438,14 @@ func TestScriptFailures(t *testing.T) {
 	removal, err := rec.host().RemoveSwitchIfFree(t.Context(), id)
 	if !errors.As(err, &step) || step.Step != StepRead || removal.Failed == nil ||
 		removal.Failed.Error() != "Access is denied." {
+		t.Errorf("got %+v %v", removal, err)
+	}
+	// A count the script printed is kept when the script failed after it.
+	rec = &recorder{out: "ATTACHED=2\r\nSTEP=read\r\nERROR=" +
+		b64("The RPC server is unavailable.") + "\r\n", err: errors.New("exit status 1")}
+	removal, err = rec.host().RemoveSwitchIfFree(t.Context(), id)
+	if !errors.As(err, &step) || step.Step != StepRead || removal.Attached != 2 ||
+		removal.Failed != nil {
 		t.Errorf("got %+v %v", removal, err)
 	}
 }

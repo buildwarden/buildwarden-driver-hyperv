@@ -306,7 +306,7 @@ func (f *fakeHost) RemoveSwitchIfFree(ctx context.Context, id string) (Removal, 
 		}
 	}
 	if err := f.failAfter["RemoveSwitchIfFree"]; err != nil {
-		return Removal{Failed: removal.Failed}, &StepError{Step: StepRead, Err: err}
+		return removal, &StepError{Step: StepRead, Err: err}
 	}
 	removal.After = f.withID(id)
 	return removal, nil

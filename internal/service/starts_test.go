@@ -316,6 +316,27 @@ func TestTeardownUnreadAfterTheRemoval(t *testing.T) {
 	}
 }
 
+// teardown_network on a switch with adapters attached answers in_use with
+// the count when the call that counted returned an error after the count.
+func TestTeardownInUseWhenTheCallFailedAfterTheCount(t *testing.T) {
+	t.Parallel()
+	name := "warden-" + buildA
+	host := newFake(t)
+	host.attached[host.add(name, TypePrivate)] = 2
+	host.failAfter["RemoveSwitchIfFree"] = errors.New("the read failed")
+	s, _ := newTestServer(host, testLimits())
+	resp := ask(t, s, teardownLine(buildA))
+	if code(resp) != protocol.CodeInUse || resp.Teardown == nil ||
+		resp.Teardown.BuildSwitch != name ||
+		resp.Teardown.Result != protocol.ResultNotRemoved ||
+		resp.Teardown.Attached == nil || *resp.Teardown.Attached != 2 {
+		t.Fatalf("got %+v %+v", resp.Error, resp.Teardown)
+	}
+	if len(host.withID(host.switches[0].ID)) != 1 {
+		t.Error("the switch was removed")
+	}
+}
+
 // A rollback whose removing call cannot read the host again reports the
 // thing as still there.
 func TestRollbackUnreadAfterARemoval(t *testing.T) {

@@ -165,9 +165,12 @@ $null = NetTCPIP\New-NetIPAddress -InterfaceIndex $found[0].ifIndex ` +
     }
 ` + psFailed + psSwitchAfter + psTail
 
-	// The adapters of every VM, in any state, are counted, the switch is
-	// removed and the host's switches are read again in this one script.
-	scriptRemoveSwitchIfFree = psHostHead + `try {
+	// The adapters of every VM, in any state, are counted, and for a count
+	// of zero the switch is removed and the host's switches are read again,
+	// in this one script. For any other count nothing is removed and the
+	// script ends with the count.
+	scriptRemoveSwitchIfFree = psHostHead + `$free = $true
+try {
     foreach ($s in @(Hyper-V\Get-VMSwitch)) {
         if ([string]$s.Id -eq $env:BWHVS_ID) {
             $c = 0
@@ -175,10 +178,12 @@ $null = NetTCPIP\New-NetIPAddress -InterfaceIndex $found[0].ifIndex ` +
                 if ([string]$a.SwitchId -eq $env:BWHVS_ID) { $c++ }
             }
             'ATTACHED=' + $c
-            if ($c -eq 0) { Hyper-V\Remove-VMSwitch -VMSwitch $s -Force }
+            if ($c -eq 0) { Hyper-V\Remove-VMSwitch -VMSwitch $s -Force } else { $free = $false }
         }
     }
-` + psFailed + psSwitchAfter + psTail
+` + psFailed + `if ($free) {
+` + psSwitchAfter + `}
+` + psTail
 )
 
 // psCommand is how one script is started: the program by its full path,
@@ -628,7 +633,8 @@ func (p *PowerShell) RemoveSwitch(ctx context.Context, id string) ([]Switch, err
 
 // RemoveSwitchIfFree implements Host. A switch that is already gone prints
 // no count, and nothing is attached to it. When the script failed after
-// its removal did, the removal's error is returned beside the script's.
+// its count or after its removal failed, the count and the removal's error
+// are returned beside the script's.
 func (p *PowerShell) RemoveSwitchIfFree(ctx context.Context, id string) (Removal, error) {
 	lines, scriptErr := p.output(ctx, scriptRemoveSwitchIfFree, map[string]string{"ID": id})
 	if ctx.Err() != nil {
@@ -642,17 +648,18 @@ func (p *PowerShell) RemoveSwitchIfFree(ctx context.Context, id string) (Removal
 	if removal.Failed, err = removalFailed(by["FAILED"]); err != nil {
 		return Removal{}, errors.Join(scriptErr, err)
 	}
-	if scriptErr != nil {
-		return removal, scriptErr
-	}
 	switch len(by["ATTACHED"]) {
 	case 0:
 	case 1:
 		if removal.Attached, err = count(by["ATTACHED"][0]); err != nil {
-			return Removal{}, err
+			return Removal{}, errors.Join(scriptErr, err)
 		}
 	default:
-		return Removal{}, errors.New("the script printed more than one count")
+		return Removal{}, errors.Join(scriptErr,
+			errors.New("the script printed more than one count"))
+	}
+	if scriptErr != nil {
+		return removal, scriptErr
 	}
 	if removal.After, err = switchesAfter(by["SWITCH"], id); err != nil {
 		return Removal{}, err
