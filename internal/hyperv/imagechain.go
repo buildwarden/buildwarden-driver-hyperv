@@ -22,8 +22,12 @@ const imageChainFix = "pass --image a prepared disk whose chain is on a local vo
 func checkImageChain(ctx context.Context, prov Provisioner, image string) error {
 	chain, err := prov.DiskChain(ctx, image)
 	if err != nil {
-		return driver.Fixable(imageChainFix, "the chain of the image %q cannot be read: %v",
-			driver.EscapeOutside(image), err)
+		return driver.Fixable(
+			imageChainFix,
+			"the chain of the image %q cannot be read: %v",
+			driver.EscapeOutside(image),
+			err,
+		)
 	}
 	resolved := make([]string, len(chain))
 	for i, el := range chain {
@@ -44,14 +48,19 @@ func chainRefusal(image string, chain, resolved []string,
 		real := resolved[i]
 		if !onLocalVolume(real, local) {
 			return driver.Fixable(imageChainFix,
-				"the image %q has %s in its chain, which is not on a local volume",
+				"the image %q has %s in its chain, which is not on a local "+
+					"volume",
 				driver.EscapeOutside(image), driver.EscapeOutside(el))
 		}
 		if id, ok := inWorkDir(real); ok {
-			return driver.Fixable(imageChainFix,
-				"the image %q has %s in its chain, which is in the work directory "+
-					"of hyperv build %s",
-				driver.EscapeOutside(image), driver.EscapeOutside(el), id)
+			return driver.Fixable(
+				imageChainFix,
+				"the image %q has %s in its chain, which is in the work "+
+					"directory of hyperv build %s",
+				driver.EscapeOutside(image),
+				driver.EscapeOutside(el),
+				id,
+			)
 		}
 	}
 	return nil

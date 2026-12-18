@@ -60,8 +60,9 @@ func (d *Driver) ensureNetwork(ctx context.Context, b *build) (network, error) {
 		return network{}, driver.Fixable("remove that switch once nothing uses it "+
 			"(warden-hyperv-service.exe request teardown_network --build-id "+b.id+
 			"), then build again",
-			"the switch %s was on the host before this build asked for its network; "+
-				"a build uses only a switch made for it, and nothing of it was started",
+			"the switch %s was on the host before this build asked for its "+
+				"network; a build uses only a switch made for it, and nothing "+
+				"of it was started",
 			n.BuildSwitch)
 	}
 	if d.Verbose {

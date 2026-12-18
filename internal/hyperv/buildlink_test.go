@@ -146,7 +146,7 @@ func TestChainRefusal(t *testing.T) {
 			`has \\server\share\base.vhdx in its chain, which is not on a local volume`},
 		"a long UNC parent": {[]string{img, `\\?\UNC\server\share\base.vhdx`},
 			"which is not on a local volume"},
-		"a device": {[]string{img, `\\.\PhysicalDrive1`}, "which is not on a local volume"},
+		"a device":       {[]string{img, `\\.\PhysicalDrive1`}, "which is not on a local volume"},
 		"a mapped drive": {[]string{img, `Z:\base.vhdx`}, "which is not on a local volume"},
 		"a running build's overlay": {[]string{
 			`C:\Users\a\AppData\Local\Temp\warden-hyperv-0a1b2c3d-123\build.vhdx`},
