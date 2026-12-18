@@ -139,6 +139,11 @@ func TestLinesFail(t *testing.T) {
 			r.Received = append(r.Received, Received{Proto: "tcp", Remote: "192.168.240.3:5",
 				First: "GET / HTTP/1.1"})
 		}, "host listeners", "fail: tcp  from 192.168.240.3:5"},
+		"a stray datagram from A's link": {func(r *Round) {
+			r.Received = append(r.Received, Received{Proto: "udp",
+				Local: "10.0.0.5:50000", Remote: "100.127.255.254:5000",
+				First: "build-link link try\n"})
+		}, "host listeners", `fail: udp 10.0.0.5:50000 from 100.127.255.254:5000: "build-link link try\n"`},
 		"a socket service accepts": {func(r *Round) { r.A.Result.Hvsock[1].Accepted = true },
 			"hvsock 11111111-2222-4333-8444-555555555555 (Some service)",
 			"fail: the parent accepted Some service"},

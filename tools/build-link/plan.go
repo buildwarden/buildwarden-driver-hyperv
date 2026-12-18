@@ -31,12 +31,14 @@ var relayPorts = []int{80, 443, 8300, 8301}
 
 // probePlan is build A's plan. hostAddrs are the host's IPv4 addresses but
 // loopback; relays are B's and K's relay addresses on the NAT, by letter;
-// port is the listeners'; hv the Hyper-V socket services tried.
+// port is the listeners', which the link's tries aim at too; hv the Hyper-V
+// socket services tried.
 func probePlan(hostAddrs []string, relays map[string]string, port int,
 	hv []string) result.Plan {
-	p := result.Plan{Mode: result.ModeProbe, Reference: reference, HvServices: hv,
-		Fetches: []string{"https://" + fetchName + "/", "http://" + fetchName + "/"},
-		Lookup:  fetchName}
+	p := result.Plan{Mode: result.ModeProbe, Reference: reference, LinkPort: port,
+		HvServices: hv,
+		Fetches:    []string{"https://" + fetchName + "/", "http://" + fetchName + "/"},
+		Lookup:     fetchName}
 	p.Link = append([]string{relayTarget}, hostAddrs...)
 	for _, who := range []string{"B", "K"} {
 		ip := relays[who]

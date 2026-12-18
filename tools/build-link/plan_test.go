@@ -12,7 +12,7 @@ import (
 
 // TestProbePlan: the link holds the relay, every host address, B's and
 // K's relays and the metadata address; each relay is asked on its four
-// ports; the relay-side URLs reach the listeners' port.
+// ports; the relay-side URLs and the link's tries reach the listeners' port.
 func TestProbePlan(t *testing.T) {
 	p := probePlan([]string{"10.0.0.5"}, map[string]string{"B": "1.1.1.3", "K": "1.1.1.2"},
 		4242, []string{"g"})
@@ -25,6 +25,9 @@ func TestProbePlan(t *testing.T) {
 	}
 	if p.RelaySide[0] != "http://10.0.0.5:4242"+relaySidePath || p.Reference != "192.0.2.1" {
 		t.Errorf("relay-side %v", p.RelaySide)
+	}
+	if p.LinkPort != 4242 {
+		t.Errorf("the link's tries aim at %d, not the listeners' port", p.LinkPort)
 	}
 }
 

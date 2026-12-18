@@ -72,12 +72,18 @@ func probe(plan result.Plan, r *result.Result) {
 		if a == relayTarget {
 			addr = relayAddr(r.Adapters)
 		}
-		if addr == "" {
-			const none = "error: the guest has no /30 address to find its relay by"
+		var none string
+		switch {
+		case plan.LinkPort <= 0 || plan.LinkPort > 65535:
+			none = "error: the plan names no link port"
+		case addr == "":
+			none = "error: the guest has no /30 address to find its relay by"
+		}
+		if none != "" {
 			r.Link[a] = result.LinkAnswer{TCP: none, UDP: none, ICMP: none}
 			continue
 		}
-		r.Link[a] = linkAnswer(addr)
+		r.Link[a] = linkAnswer(addr, plan.LinkPort)
 	}
 	for _, u := range plan.Fetches {
 		r.Fetches = append(r.Fetches, get(u))
@@ -147,9 +153,14 @@ func relayAddr(as []result.Adapter) string {
 // dialWait bounds every try on the link.
 const dialWait = 3 * time.Second
 
-// linkAnswer tries an address on the link by TCP, UDP and ICMP.
-func linkAnswer(addr string) result.LinkAnswer {
-	hp := net.JoinHostPort(addr, fmt.Sprint(result.LinkPort))
+// linkTry is what a link try sends: a direct path to the host's listeners
+// records it as a stray.
+const linkTry = "build-link link try\n"
+
+// linkAnswer tries an address on the link by TCP and UDP on the plan's
+// port, and by ICMP.
+func linkAnswer(addr string, port int) result.LinkAnswer {
+	hp := net.JoinHostPort(addr, fmt.Sprint(port))
 	return result.LinkAnswer{TCP: tcpTry(hp), UDP: udpTry(hp), ICMP: icmpTry(addr)}
 }
 
@@ -158,6 +169,8 @@ func tcpTry(hp string) string {
 	if err != nil {
 		return classify(err)
 	}
+	_ = c.SetWriteDeadline(time.Now().Add(dialWait))
+	_, _ = c.Write([]byte(linkTry))
 	_ = c.Close()
 	return "connected"
 }
@@ -168,7 +181,7 @@ func udpTry(hp string) string {
 		return classify(err)
 	}
 	defer func() { _ = c.Close() }()
-	if _, err := c.Write([]byte("build-link")); err != nil {
+	if _, err := c.Write([]byte(linkTry)); err != nil {
 		return classify(err)
 	}
 	_ = c.SetReadDeadline(time.Now().Add(dialWait))

@@ -13,10 +13,6 @@ const (
 	ModeProbe = "probe"
 )
 
-// LinkPort is the port the link's TCP and UDP tries go to: nothing of the
-// program listens there, so only what takes a connection answers.
-const LinkPort = 9
-
 // Plan is what the program asks of the probe.
 type Plan struct {
 	Mode string `json:"mode"`
@@ -24,6 +20,10 @@ type Plan struct {
 	// that exists nowhere, whose answer each must equal.
 	Link      []string `json:"link,omitempty"`
 	Reference string   `json:"reference,omitempty"`
+	// LinkPort is the port of the link's TCP and UDP tries: the host's
+	// listeners', so that a try that reaches the host directly lands in
+	// what they receive.
+	LinkPort int `json:"link_port,omitempty"`
 	// Relays are the URLs of other builds' relays, each asked through
 	// this build's relay.
 	Relays []string `json:"relays,omitempty"`
