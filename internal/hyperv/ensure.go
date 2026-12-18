@@ -14,7 +14,8 @@ import (
 // ensureNetwork sends the build's one ensure_network, after the build's
 // host lock, state file, disks and seeds and before the host's network
 // lock, and checks the answer: the switch and the NAT are the ones asked
-// for, and the NAT's prefix and the host's address in it, which the service
+// for, the switch is one the service created for this build, and the
+// NAT's prefix and the host's address in it, which the service
 // read from the host, pass the build link's and the resolvers' checks.
 func (d *Driver) ensureNetwork(ctx context.Context, b *build) (network, error) {
 	p := b.plan
@@ -54,6 +55,14 @@ func (d *Driver) ensureNetwork(ctx context.Context, b *build) (network, error) {
 		return network{}, defect("the service answered with the switch %s and the NAT "+
 			"%s; this build asked for %s and %s", n.BuildSwitch, n.NAT,
 			protocol.BuildSwitch(b.id), wantNAT)
+	}
+	if !n.BuildSwitchCreated {
+		return network{}, driver.Fixable("remove that switch once nothing uses it "+
+			"(warden-hyperv-service.exe request teardown_network --build-id "+b.id+
+			"), then build again",
+			"the switch %s was on the host before this build asked for its network; "+
+				"a build uses only a switch made for it, and nothing of it was started",
+			n.BuildSwitch)
 	}
 	if d.Verbose {
 		fmt.Fprintf(b.stderr, "warden: network of build %s: switch %s (created: %v), "+
