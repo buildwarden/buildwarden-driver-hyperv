@@ -12,7 +12,7 @@ make relay-disk-check   # exit 1 if the disk in dist/ is not current
 
 Both run `make-disk.sh`, on Linux or in Git Bash on Windows.
 
-| File | What it does | From core, at `v0.7.0-dev.6` |
+| File | What it does | From core, at `v0.7.0-dev.7` |
 |---|---|---|
 | `make-disk.sh` | the entry: fetches the inputs by the lock, runs `make relay` and the two build scripts, installs the disk and its stamps in `dist/` | `tools/relay-vm/hyperv/refresh-cache.sh` |
 | `build-uki.sh` | Alpine minirootfs, iptables, kernel modules, `init` and the relay program into one Unified Kernel Image | `tools/relay-vm/hyperv/build.sh` |
@@ -83,8 +83,11 @@ UKI and carries no per-build value.
 
 The init brings the relay VM's two interfaces up, installs the iptables
 rules that hold the build VM behind the relay, and starts `/sbin/relay -mode
-vm` unconfigured, waiting for one claim on port 8301. Its pre-claim values
-come from the **relay seed**: a small ISO 9660 image with volume label
+vm` unconfigured, waiting for one claim on port 8301. On the upstream
+interface the rules accept established traffic and new TCP connections to
+port 8301, and drop every other inbound flow; the relay binds DNS, HTTP,
+HTTPS and its control plane at its build-link address alone. Its pre-claim
+values come from the **relay seed**: a small ISO 9660 image with volume label
 `WARDENRELAY`, attached to the relay VM as a DVD before it starts, holding
 one file, `warden-relay.conf`, one `warden.<key>=<value>` per line:
 
