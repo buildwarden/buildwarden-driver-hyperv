@@ -302,7 +302,8 @@ than `image_refresh_after`, with its log in `<cache>\prepare.log`.
 A prepare holds the host's prepare lock from before it downloads or checks
 the base until its layer is recorded. When another prepare holds that lock,
 the command downloads nothing, prepares nothing and says so. A download that
-fails leaves no partial file in the cache.
+fails leaves no partial file in the cache, and a downloaded base that cannot
+be recorded in the cache's manifest is removed.
 
 The cache is `%LOCALAPPDATA%\buildwarden\hyperv` unless `[driver.hyperv]
 cache_dir` names an absolute path. Hyper-V cannot open files a packaged app's

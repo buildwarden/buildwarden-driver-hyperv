@@ -201,7 +201,8 @@ func (s store) activeImage() (path string, ok bool) {
 // FetchEvalImage makes opts' image (or the registry default) the active
 // generalized base and returns its path: a local file is registered in place;
 // a URL is resolved with HEAD and downloaded unless the manifest already holds
-// exactly that remote file.
+// exactly that remote file. A download the manifest cannot record is removed;
+// one whose sidecar cannot be written stays, recorded, and the error says so.
 func (s store) FetchEvalImage(ctx context.Context, opts FetchOptions) (string, error) {
 	if opts.Name == "" {
 		return "", fmt.Errorf("fetch: empty image name (try one of: %s)",
@@ -249,12 +250,36 @@ func (s store) FetchEvalImage(ctx context.Context, opts FetchOptions) (string, e
 			"  got      sha256 %s\nthe download was removed",
 			remote.Name, expected, gotHash)
 	}
-	return s.activateBase(opts, evalManifestEntry{
+	return s.recordDownload(opts, evalManifestEntry{
 		Name: opts.Name, Path: dest, URL: url, SHA256: gotHash, Generation: gen,
 		OS: firstNonEmpty(spec.OS, "windows"), Pinned: expected != "", Bytes: n,
 		FetchedAt:   time.Now().UTC().Format(time.RFC3339),
 		ResolvedURL: remote.URL, ETag: remote.ETag, LastModified: remote.LastModified,
-	}, true)
+	})
+}
+
+// recordDownload makes the base just downloaded to e.Path the active one,
+// then writes its .sha256 sidecar. A download the manifest cannot record is
+// removed: under an unchanged file name the manifest still describes the
+// file it replaced, so a base the manifest names is absent or the recorded
+// one, never another. The sidecar comes last, so the manifest already
+// describes the base when its write fails; nothing reads the sidecar back.
+func (s store) recordDownload(opts FetchOptions, e evalManifestEntry) (string, error) {
+	sidecar, name := e.Path+".sha256", filepath.Base(e.Path)
+	path, err := s.activateBase(opts, e, true)
+	if err != nil {
+		_ = os.Remove(e.Path)
+		_ = os.Remove(sidecar)
+		_ = s.layerCache().Forget(e.Path)
+		return "", fmt.Errorf("recording the downloaded base %s: %w; "+
+			"the download was removed", name, err)
+	}
+	if err := os.WriteFile(sidecar, []byte(e.SHA256+"\n"), 0o644); err != nil {
+		_ = os.Remove(sidecar)
+		return "", fmt.Errorf("the base %s is recorded as active, but its "+
+			".sha256 file could not be written: %w", name, err)
+	}
+	return path, nil
 }
 
 // resolveFetchURL picks the URL to fetch (opts.URL, else the registry
@@ -391,9 +416,9 @@ func downloadFileName(urlPath string) (string, error) {
 }
 
 // downloadVerified streams url to dest.part while hashing, then atomically
-// renames to dest and writes a .sha256 integrity sidecar. Returns the hash and
-// byte count. A download that fails at any step leaves no dest.part, and
-// the sidecar is written only once dest holds the bytes it names.
+// renames to dest. Returns the hash and byte count. A download that fails at
+// any step leaves no dest.part and leaves dest and its .sha256 sidecar as
+// they were; the caller writes the sidecar once the manifest records dest.
 func downloadVerified(
 	ctx context.Context, url, dest string, progress io.Writer,
 ) (string, int64, error) {
@@ -431,10 +456,6 @@ func downloadVerified(
 	hash := hex.EncodeToString(h.Sum(nil))
 	if err := os.Rename(tmp, dest); err != nil {
 		_ = os.Remove(tmp)
-		return "", 0, err
-	}
-	if err := os.WriteFile(dest+".sha256", []byte(hash+"\n"), 0o644); err != nil {
-		_ = os.Remove(dest + ".sha256")
 		return "", 0, err
 	}
 	return hash, n, nil
