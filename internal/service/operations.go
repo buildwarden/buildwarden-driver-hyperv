@@ -120,13 +120,40 @@ func one(sws []Switch, name, want string) (*Switch, *protocol.Error) {
 	return &sws[0], nil
 }
 
-// named reads the switch called name: nil when it is absent.
-func (r *run) named(ctx context.Context, name, want string) (*Switch, *protocol.Error) {
-	sws, err := checked(r.host.SwitchesNamed(ctx, name))
-	if err != nil {
-		return nil, r.fail("read the switch "+name, err)
+// read is one read of everything ensure_network judges: a single host
+// call. Every Id it returned is checked before anything is judged.
+func (r *run) read(ctx context.Context, name, natName string) (Reading, *protocol.Error) {
+	reading, err := r.host.ReadNetwork(ctx, name, natName)
+	if err == nil {
+		_, err = checked(reading.Switches, nil)
 	}
-	return one(sws, name, want)
+	if err == nil {
+		_, err = checked(reading.Build, nil)
+	}
+	if err == nil {
+		_, err = checked(reading.NAT, nil)
+	}
+	if err != nil {
+		return Reading{}, r.fail(readStep(err, natName), err)
+	}
+	return reading, nil
+}
+
+// readStep names the part of the read that failed, when the host said
+// which.
+func readStep(err error, natName string) string {
+	var step *StepError
+	if errors.As(err, &step) {
+		switch step.Step {
+		case StepSwitches:
+			return "read the switches"
+		case StepNATs:
+			return "read the NATs"
+		case StepAddresses:
+			return "read the host addresses of " + natName
+		}
+	}
+	return "read the network"
 }
 
 // natState is a usable NAT as read from the host.
@@ -154,13 +181,11 @@ func natFix(network string) string {
 		" from an elevated shell"
 }
 
-// usableNAT checks the NAT nat, the durable network's when network is set
-// and the service's own otherwise: an IPv4 prefix, exactly one switch of
-// its name, Internal, and exactly one address in the prefix on that
-// switch's host vNIC, found by the switch's Id.
-func (r *run) usableNAT(
-	ctx context.Context, nat NAT, network string,
-) (natState, *protocol.Error) {
+// usableNAT judges the NAT nat as reading holds it, the durable network's
+// when network is set and the service's own otherwise: an IPv4 prefix,
+// exactly one switch of its name, Internal, and exactly one address in the
+// prefix on that switch's host vNIC, found by the switch's Id.
+func usableNAT(reading Reading, nat NAT, network string) (natState, *protocol.Error) {
 	unusable := func(format string, args ...any) (natState, *protocol.Error) {
 		return natState{}, protocol.Errorf(
 			protocol.CodeNATUnusable, natFix(network), format, args...)
@@ -169,19 +194,15 @@ func (r *run) usableNAT(
 	if !ok {
 		return unusable("the NAT %s has no IPv4 prefix", nat.Name)
 	}
-	sw, refusal := r.named(ctx, nat.Name, TypeInternal)
+	sw, refusal := one(reading.NAT, nat.Name, TypeInternal)
 	if refusal != nil {
 		return natState{}, refusal
 	}
 	if sw == nil {
 		return unusable("the NAT %s has no vSwitch", nat.Name)
 	}
-	addrs, err := r.host.HostAddresses(ctx, sw.ID)
-	if err != nil {
-		return natState{}, r.fail("read the host addresses of "+nat.Name, err)
-	}
 	var in []netip.Addr
-	for _, a := range addrs {
+	for _, a := range reading.Addresses[sw.ID] {
 		if ip, err := netip.ParseAddr(a); err == nil && ip.Is4() && prefix.Contains(ip) {
 			in = append(in, ip)
 		}
@@ -197,36 +218,27 @@ func (r *run) usableNAT(
 		nat.Name, prefix)
 }
 
-// chooseNAT is ensure_network's read of the NAT: the durable network's,
-// which must exist, or the service's own, which is to be created only on a
-// host with no NAT at all and no switch of its name. exists says whether
-// the NAT is there; when it is, it has passed usableNAT.
-func (r *run) chooseNAT(
-	ctx context.Context, name, network string,
-) (exists bool, refusal *protocol.Error) {
-	nats, err := r.host.NATs(ctx)
-	if err != nil {
-		return false, r.fail("read the NATs", err)
-	}
-	if nat, ok := hasNAT(nats, name); ok {
-		_, refusal := r.usableNAT(ctx, nat, network)
+// chooseNAT judges the NAT as ensure_network's first read holds it: the
+// durable network's, which must exist, or the service's own, which is to
+// be created only on a host with no NAT at all and no switch of its name.
+// exists says whether the NAT is there; when it is, it has passed
+// usableNAT.
+func chooseNAT(reading Reading, name, network string) (exists bool, refusal *protocol.Error) {
+	if nat, ok := hasNAT(reading.NATs, name); ok {
+		_, refusal := usableNAT(reading, nat, network)
 		return true, refusal
 	}
 	if network != "" {
 		return false, protocol.Errorf(protocol.CodeNATUnusable, natFix(network),
 			"the durable network %s has no NAT %s", network, name)
 	}
-	if len(nats) > 0 {
+	if nats := append([]NAT(nil), reading.NATs...); len(nats) > 0 {
 		sort.Slice(nats, func(i, j int) bool { return nats[i].Name < nats[j].Name })
 		return false, protocol.Errorf(protocol.CodeNATUnusable, otherNATFix,
 			"the host already has the NAT %s, so the service's cannot be made",
 			nats[0].Name)
 	}
-	sws, err := checked(r.host.SwitchesNamed(ctx, name))
-	if err != nil {
-		return false, r.fail("read the switch "+name, err)
-	}
-	if len(sws) > 0 {
+	if len(reading.NAT) > 0 {
 		return false, protocol.Errorf(protocol.CodeNATUnusable, orphanFix,
 			"the switch %s exists without its NAT", name)
 	}
@@ -271,9 +283,10 @@ func (r *run) createNAT(ctx context.Context, c *created) *protocol.Error {
 	return nil
 }
 
-// ensure is ensure_network: reads, which make every refusal reading can
-// find; then the changes; then the answer, every member of it read from
-// the host again. network is "" when the request names none.
+// ensure is ensure_network: one read of the host, which makes every
+// refusal reading can find; then the changes, each its own host call; then
+// the answer, every member of it from a second read of the host. network
+// is "" when the request names none.
 func (r *run) ensure(
 	ctx context.Context, buildID, network string, c *created,
 ) (*protocol.Network, *protocol.Error) {
@@ -283,21 +296,19 @@ func (r *run) ensure(
 		natName = protocol.NetworkNAT(network)
 	}
 
-	build, refusal := r.named(ctx, name, TypePrivate)
+	before, refusal := r.read(ctx, name, natName)
 	if refusal != nil {
 		return nil, refusal
 	}
-	if build == nil {
-		n, err := r.host.CountBuildSwitches(ctx)
-		if err != nil {
-			return nil, r.fail("count the build switches", err)
-		}
-		if n >= protocol.MaxBuildSwitches {
-			return nil, protocol.Errorf(protocol.CodeTooManyNetworks, tooManyFix,
-				"the host has %d switches named warden-<build ID>", n)
-		}
+	build, refusal := one(before.Build, name, TypePrivate)
+	if refusal != nil {
+		return nil, refusal
 	}
-	natExists, refusal := r.chooseNAT(ctx, natName, network)
+	if build == nil && before.BuildSwitches >= protocol.MaxBuildSwitches {
+		return nil, protocol.Errorf(protocol.CodeTooManyNetworks, tooManyFix,
+			"the host has %d switches named warden-<build ID>", before.BuildSwitches)
+	}
+	natExists, refusal := chooseNAT(before, natName, network)
 	if refusal != nil {
 		return nil, refusal
 	}
@@ -319,17 +330,24 @@ func (r *run) ensure(
 		return nil, refusal
 	}
 
-	return r.readBack(ctx, name, buildSwitchID, natName, network, c)
+	after, refusal := r.read(ctx, name, natName)
+	if refusal != nil {
+		return nil, refusal
+	}
+	return networkAnswer(after, name, buildSwitchID, natName, network, c)
 }
 
-// readBack is ensure_network's answer: the build switch by its Id, which
-// must be one Private switch, and the NAT, which must pass usableNAT again.
-func (r *run) readBack(
-	ctx context.Context, name, buildSwitchID, natName, network string, c *created,
+// networkAnswer is ensure_network's answer, from the read taken after the
+// changes: the build switch by its Id, which must be one Private switch,
+// and the NAT, which must pass usableNAT again.
+func networkAnswer(
+	after Reading, name, buildSwitchID, natName, network string, c *created,
 ) (*protocol.Network, *protocol.Error) {
-	sws, err := checked(r.host.SwitchByID(ctx, buildSwitchID))
-	if err != nil {
-		return nil, r.fail("read the switch "+name, err)
+	var sws []Switch
+	for _, sw := range after.Switches {
+		if sw.ID == buildSwitchID {
+			sws = append(sws, sw)
+		}
 	}
 	build, refusal := one(sws, name, TypePrivate)
 	if refusal != nil {
@@ -339,33 +357,30 @@ func (r *run) readBack(
 		return nil, protocol.Errorf(protocol.CodeHostFailed, "",
 			"read the switch %s: the host no longer has it", name)
 	}
-	nats, err := r.host.NATs(ctx)
-	if err != nil {
-		return nil, r.fail("read the NATs", err)
-	}
-	nat, ok := hasNAT(nats, natName)
+	nat, ok := hasNAT(after.NATs, natName)
 	if !ok {
 		return nil, protocol.Errorf(protocol.CodeHostFailed, "",
 			"read the NAT %s: the host no longer has it", natName)
 	}
-	state, refusal := r.usableNAT(ctx, nat, network)
+	state, refusal := usableNAT(after, nat, network)
 	if refusal != nil {
 		return nil, refusal
 	}
-	answer := protocol.Network{BuildSwitch: build.Name, BuildSwitchID: build.ID}
-	answer.BuildSwitchCreated = c.buildID != ""
-	answer.NAT, answer.NATSwitchID, answer.NATCreated = nat.Name, state.switchID, c.natCreated
-	answer.NATPrefix, answer.HostIP = state.prefix.String(), state.hostIP.String()
-	return &answer, nil
+	out := protocol.Network{BuildSwitch: build.Name, BuildSwitchID: build.ID}
+	out.BuildSwitchCreated = c.buildID != ""
+	out.NAT, out.NATSwitchID, out.NATCreated = nat.Name, state.switchID, c.natCreated
+	out.NATPrefix, out.HostIP = state.prefix.String(), state.hostIP.String()
+	return &out, nil
 }
 
 // rollback removes exactly what this request created, last first, reading
-// the host after each removal. remains names what is still there, with the
-// command that removes each: a thing the request created and could not
-// remove, and a thing it began whose creating call failed, which it does
-// not touch. When the rollback's time ends part-way, everything not yet
-// read as gone is named, the things it did not reach included. stopped
-// reports that the service's stop ended the rollback.
+// the host after each removal in the removal's own host call. remains
+// names what is still there, with the command that removes each: a thing
+// the request created and could not remove, and a thing it began whose
+// creating call failed, which it does not touch. When the rollback's time
+// ends part-way, everything not yet read as gone is named, the things it
+// did not reach included. stopped reports that the service's stop ended
+// the rollback.
 func (r *run) rollback(
 	ctx context.Context, c *created, buildID string,
 ) (remains, fixes []string, stopped bool) {
@@ -389,13 +404,17 @@ func (r *run) rollback(
 }
 
 // unmakeNAT removes the service's NAT when this request created it, and
-// reports whether the host still has a NAT of that name.
+// reports whether the host still has a NAT of that name. The removal and
+// the read after it are one host call.
 func (r *run) unmakeNAT(ctx context.Context, made bool) (remains bool) {
 	const nat = protocol.ServiceNAT
+	var nats []NAT
+	var err error
 	if made {
-		_ = r.host.RemoveNAT(ctx, nat) // the read below is what is believed
+		nats, err = r.host.RemoveNAT(ctx, nat)
+	} else {
+		nats, err = r.host.NATs(ctx)
 	}
-	nats, err := r.host.NATs(ctx)
 	if _, there := hasNAT(nats, nat); err != nil || there {
 		return true
 	}
@@ -406,15 +425,15 @@ func (r *run) unmakeNAT(ctx context.Context, made bool) (remains bool) {
 }
 
 // unmake removes the switch this request created, by its Id, and reports
-// whether the host still has it. With no Id the creating call failed: the
-// switch is not touched, and is reported when one of that name is there.
+// whether the host still has it: the removal and the read after it are one
+// host call. With no Id the creating call failed: the switch is not
+// touched, and is reported when one of that name is there.
 func (r *run) unmake(ctx context.Context, name, id string) (remains bool) {
 	if id == "" {
 		sws, err := r.host.SwitchesNamed(ctx, name)
 		return err != nil || len(sws) > 0
 	}
-	_ = r.host.RemoveSwitch(ctx, id) // the read below is what is believed
-	sws, err := r.host.SwitchByID(ctx, id)
+	sws, err := r.host.RemoveSwitch(ctx, id)
 	if err != nil || len(sws) > 0 {
 		return true
 	}
@@ -437,7 +456,10 @@ func withRemains(refusal *protocol.Error, remains, fixes []string) *protocol.Err
 
 // teardown is teardown_network: it removes the build's Private switch,
 // by Id, when no VM network adapter is attached to it, and nothing else.
-// The answer is nil when the host could not be read.
+// It is two host calls: the read of the name, then the count and, when
+// nothing is attached, the removal and the read after it. A count above
+// zero is in_use whatever else the call returned: nothing was removed. The
+// answer is nil when the host could not be read.
 func (r *run) teardown(
 	ctx context.Context, buildID string,
 ) (*protocol.Teardown, *protocol.Error) {
@@ -456,25 +478,27 @@ func (r *run) teardown(
 		answer.Result = protocol.ResultAbsent
 		return answer, nil
 	}
-	attached, removeErr := r.host.RemoveSwitchIfFree(ctx, sw.ID)
-	if removeErr == nil && attached > 0 {
-		r.rec.notRemoved = append(r.rec.notRemoved, "the switch "+name)
-		answer.Attached = &attached
-		return answer, protocol.Errorf(protocol.CodeInUse, inUseFix,
-			"the switch %s has %s attached", name, adapters(attached))
-	}
-	after, err := r.host.SwitchByID(ctx, sw.ID)
+	removal, err := r.host.RemoveSwitchIfFree(ctx, sw.ID)
+	var step *StepError
 	switch {
-	case err != nil && removeErr != nil:
-		return nil, r.fail("remove the switch "+name, removeErr)
-	case err != nil:
+	case removal.Failed == nil && removal.Attached > 0:
+		r.rec.notRemoved = append(r.rec.notRemoved, "the switch "+name)
+		answer.Attached = &removal.Attached
+		return answer, protocol.Errorf(protocol.CodeInUse, inUseFix,
+			"the switch %s has %s attached", name, adapters(removal.Attached))
+	case err != nil && removal.Failed != nil:
+		return nil, r.fail("remove the switch "+name, removal.Failed)
+	case errors.As(err, &step) && step.Step == StepRead:
 		return nil, r.fail("read the switch "+name, err)
-	case len(after) == 0:
+	case err != nil:
+		return nil, r.fail("remove the switch "+name, err)
+	case len(removal.After) == 0:
 		r.rec.removed = append(r.rec.removed, "the switch "+name)
 		answer.Result = protocol.ResultRemoved
 		return answer, nil
 	}
 	r.rec.notRemoved = append(r.rec.notRemoved, "the switch "+name)
+	removeErr := removal.Failed
 	if removeErr == nil {
 		removeErr = errors.New("the host still has it")
 	}

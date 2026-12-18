@@ -53,7 +53,8 @@ func TestOperationTimesOut(t *testing.T) {
 func TestRollbackOutOfTimeNamesEverything(t *testing.T) {
 	t.Parallel()
 	host := newFake(t)
-	host.fail["HostAddresses"] = errors.New("the read failed") // after every creation
+	// The read after every creation fails.
+	host.failRead[2] = &StepError{Step: StepAddresses, Err: errors.New("the read failed")}
 	host.gate["RemoveNAT"] = make(chan struct{})
 	limits := testLimits()
 	limits.Rollback = short

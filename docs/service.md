@@ -280,6 +280,30 @@ are matched whole against strict patterns before any use, and reach a
 script only as environment variables it reads as data. The specification
 says more under "How a value reaches the host".
 
+Each call to the host starts PowerShell once, and the time of a request is
+mostly those starts. An `ensure_network` is three: one script reads
+everything the request is judged by, one creates the build switch, and the
+same read again gives the answer. It is two when the build switch is there
+already, six the one time the service's own NAT is made, and one when it
+is refused before any change. A `teardown_network` is two: one script
+reads the switch of the build's name, and one counts its adapters and,
+when there are none, removes it and reads the host again. It is two as
+well when it answers `in_use`, where the second script ends with the
+count, and one when the switch is absent, the name is refused, or the
+host cannot be read. An `ensure_network` that fails after it began to
+create something adds one start for each thing it created, which removes
+the thing and reads the host again, and one start, a read, for each thing
+whose creating call failed. Event 10 gives the time each request took.
+
+When `ensure_network`'s read of the host fails, the `host_failed` message
+says which part of it failed: `read the switches`, `read the NATs`,
+`read the host addresses of <the NAT>`, or `read the network` when that is
+not known. When a read of `teardown_network` fails, the message says
+`read the switch <the build switch>`. When a creating call or
+`teardown_network`'s removal fails, the message names the thing:
+`create the switch <name>`, `add the host address to <name>`,
+`create the NAT <name>` or `remove the switch <name>`.
+
 ## A release
 
 A release is a GitHub release named for its tag, `service/v<version>`,
