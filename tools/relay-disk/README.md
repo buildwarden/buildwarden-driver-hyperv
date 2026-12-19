@@ -67,9 +67,12 @@ built in to the kernel).
 | `hyperv-relay-boot.source` | `core=<core version> recipe=<SHA-256 over build-uki.sh, build-vhdx.sh, init and inputs.lock>` | `make-disk.sh`, to tell a current disk from a stale one |
 
 An edit to any of the four files, a comment included, makes every existing
-disk stale. The install removes both stamps, moves the new disk into place
-and writes the stamps last, so a run that stops midway leaves a disk with no
-stamp, which the driver refuses and the recipe rebuilds.
+disk stale. The install sets both stamps aside, moves the new disk into
+place and writes the stamps last, so a run that stops midway leaves a disk
+with no stamp, which the driver refuses and the recipe rebuilds. When a build
+has the disk open, the move fails: the old stamps are put back, so `dist/` is
+left as it was, and the recipe exits 1 with `a build is using <disk>; run
+again when no build is running`.
 
 The link-channel stamp states the boot interface, not who built the disk: a
 disk built another way that implements channel 2, placed beside the driver
