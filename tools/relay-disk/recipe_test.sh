@@ -7,7 +7,8 @@
 #   sh tools/relay-disk/recipe_test.sh
 #
 # Not tested: the install stopping between two of its moves. What it leaves,
-# a disk with no stamp, is the "rebuilt" case here. The real mirror and the
+# a disk with no stamp, is the "rebuilt" case here. A move refused because a
+# build has the disk open is tested with a stub mv. The real mirror and the
 # real build are CI's relay-disk job.
 set -eu
 
@@ -146,6 +147,36 @@ rm -rf "$FIX/serve"
 rm -f "$r/dist/hyperv-relay-boot.source" "$r/dist/hyperv-relay-boot.link-channel"
 expect 0 "installed dist/hyperv-relay-boot.vhdx" sh "$d/make-disk.sh"
 [ -f "$r/dist/hyperv-relay-boot.source" ] || fail "the rebuilt disk has no source stamp"
+
+# A move refused because a build has the disk open (here a stub mv refuses
+# it) leaves dist/ as it was: the old disk and both stamps, nothing beside.
+real_mv="$(command -v mv)"
+mkdir -p "$work/busy"
+cat >"$work/busy/mv" <<EOF
+#!/bin/sh
+for a; do last="\$a"; done
+case "\$last" in
+*/hyperv-relay-boot.vhdx) echo "mv: cannot move: the file is in use" >&2; exit 1 ;;
+esac
+exec "$real_mv" "\$@"
+EOF
+chmod +x "$work/busy/mv"
+echo "old disk" >"$r/dist/hyperv-relay-boot.vhdx"
+listing() { (cd "$r/dist" && ls -A && sha256sum -- *); }
+listing >"$work/dist.before"
+expect 1 "a build is using $r/dist/hyperv-relay-boot.vhdx; run again when no build is running" \
+	env PATH="$work/busy:$PATH" sh "$d/make-disk.sh" --force
+listing >"$work/dist.after"
+cmp -s "$work/dist.before" "$work/dist.after" ||
+	fail "a refused move changed dist/: $(diff "$work/dist.before" "$work/dist.after")"
+# With no build running, --force installs the new disk and stamps it.
+expect 0 "installed dist/hyperv-relay-boot.vhdx (core=" sh "$d/make-disk.sh" --force
+[ "$(cat "$r/dist/hyperv-relay-boot.vhdx")" = disk ] || fail "--force did not install the new disk"
+[ "$(cat "$r/dist/hyperv-relay-boot.link-channel")" = "WARDEN_LINK_CHANNEL=2" ] ||
+	fail "--force left no link-channel stamp"
+[ "$(ls -A "$r/dist" | tr '\n' ' ')" = \
+	"hyperv-relay-boot.link-channel hyperv-relay-boot.source hyperv-relay-boot.vhdx " ] ||
+	fail "--force left other files in dist/: $(ls -A "$r/dist")"
 
 # A download with another digest stops the recipe, and nothing is built.
 blocked() { # name of the case

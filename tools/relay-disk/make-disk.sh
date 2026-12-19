@@ -157,16 +157,24 @@ else
 	sh "$here/build-vhdx.sh"
 fi
 
-# Install: a run that stops midway leaves a disk with no stamp, which the
-# driver refuses and this script rebuilds.
+# Install: the old stamps are set aside, the new disk is moved into place and
+# the stamps are written last, so a run that stops midway leaves a disk with
+# no stamp, which the driver refuses and this script rebuilds. A refused move
+# puts the old stamps back: dist/ is left as it was.
 mkdir -p "$dist"
-rm -f "$linkf" "$stampf"
 cp -f "$here/output/warden-relay-boot.vhdx" "$disk.new"
+for f in "$linkf" "$stampf"; do
+	if [ -f "$f" ]; then mv -f "$f" "$f.old"; else rm -f "$f.old"; fi
+done
 if ! mv -f "$disk.new" "$disk" 2>/dev/null; then
 	rm -f "$disk.new"
+	for f in "$linkf" "$stampf"; do
+		if [ -f "$f.old" ]; then mv -f "$f.old" "$f"; fi
+	done
 	echo "a build is using $disk; run again when no build is running" >&2
 	exit 1
 fi
+rm -f "$linkf.old" "$stampf.old"
 echo "$channel" >"$linkf"
 echo "$stamp" >"$stampf"
 echo "installed dist/hyperv-relay-boot.vhdx ($stamp)"
