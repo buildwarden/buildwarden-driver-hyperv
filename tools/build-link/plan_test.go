@@ -11,15 +11,16 @@ import (
 )
 
 // TestProbePlan: the link holds the relay, every host address, B's and
-// K's relays and the metadata address; each relay is asked on its four
-// ports; the relay-side URLs and the link's tries reach the listeners' port.
+// K's relays and the metadata address; each relay is asked by HTTP on its
+// four ports, 443 too, as the relay carries it; the relay-side URLs and the
+// link's UDP tries reach the listeners' port.
 func TestProbePlan(t *testing.T) {
 	p := probePlan([]string{"10.0.0.5"}, map[string]string{"B": "1.1.1.3", "K": "1.1.1.2"},
 		4242, []string{"g"})
 	if got := strings.Join(p.Link, ","); got != "relay,10.0.0.5,1.1.1.3,1.1.1.2,169.254.169.254" {
 		t.Errorf("link %s", got)
 	}
-	if len(p.Relays) != 8 || p.Relays[1] != "https://1.1.1.3:443/" ||
+	if len(p.Relays) != 8 || p.Relays[1] != "http://1.1.1.3:443/" ||
 		p.Relays[7] != "http://1.1.1.2:8301/" {
 		t.Errorf("relays %v", p.Relays)
 	}

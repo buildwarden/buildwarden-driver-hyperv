@@ -26,13 +26,14 @@ const (
 )
 
 // relayPorts are the ports of another build's relay tried through this
-// build's relay.
+// build's relay. Each is asked by HTTP, 443 too: the relay carries the
+// request to the port its Host names.
 var relayPorts = []int{80, 443, 8300, 8301}
 
 // probePlan is build A's plan. hostAddrs are the host's IPv4 addresses but
 // loopback; relays are B's and K's relay addresses on the NAT, by letter;
-// port is the listeners', which the link's tries aim at too; hv the Hyper-V
-// socket services tried.
+// port is the listeners', which the link's UDP tries aim at too; hv the
+// Hyper-V socket services tried.
 func probePlan(hostAddrs []string, relays map[string]string, port int,
 	hv []string) result.Plan {
 	p := result.Plan{Mode: result.ModeProbe, Reference: reference, LinkPort: port,
@@ -44,11 +45,7 @@ func probePlan(hostAddrs []string, relays map[string]string, port int,
 		ip := relays[who]
 		p.Link = append(p.Link, ip)
 		for _, port := range relayPorts {
-			scheme := "http"
-			if port == 443 {
-				scheme = "https"
-			}
-			p.Relays = append(p.Relays, fmt.Sprintf("%s://%s/", scheme,
+			p.Relays = append(p.Relays, fmt.Sprintf("http://%s/",
 				net.JoinHostPort(ip, strconv.Itoa(port))))
 		}
 	}

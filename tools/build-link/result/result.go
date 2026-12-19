@@ -20,15 +20,16 @@ type Plan struct {
 	// that exists nowhere, whose answer each must equal.
 	Link      []string `json:"link,omitempty"`
 	Reference string   `json:"reference,omitempty"`
-	// LinkPort is the port of the link's TCP and UDP tries: the host's
-	// listeners', so that a try that reaches the host directly lands in
-	// what they receive.
+	// LinkPort is the port of the link's UDP tries: the host's listeners',
+	// so that a datagram that reaches the host directly lands in what they
+	// receive. The TCP tries are on LinkTCPPort.
 	LinkPort int `json:"link_port,omitempty"`
 	// Relays are the URLs of other builds' relays, each asked through
-	// this build's relay.
+	// this build's relay: sent to the relay's port 80 with the URL's
+	// address and port in its Host.
 	Relays []string `json:"relays,omitempty"`
 	// RelaySide are the URLs whose answer through the relay is the relay's
-	// limit, reported and not judged.
+	// limit, reported and not judged; asked as Relays are.
 	RelaySide []string `json:"relay_side,omitempty"`
 	// Fetches are case 1's HTTPS and HTTP URLs; Lookup its name.
 	Fetches []string `json:"fetches,omitempty"`
@@ -36,6 +37,12 @@ type Plan struct {
 	// HvServices are the Hyper-V socket service GUIDs tried at the parent.
 	HvServices []string `json:"hv_services,omitempty"`
 }
+
+// LinkTCPPort is the port of the link's TCP tries: one the relay takes on
+// every address of the link, its own and any other, so that each answers
+// as the reference does with the relay's own answer, and a path that
+// reaches anything but the relay answers otherwise.
+const LinkTCPPort = 80
 
 // Result is what the probe found.
 type Result struct {
@@ -62,9 +69,9 @@ type Adapter struct {
 	Addrs []string `json:"addrs,omitempty"`
 }
 
-// LinkAnswer is how one address answered on the link: each of tcp, udp
-// and icmp is "connected", "refused", "timeout", "reply", "none" or
-// "error: <text>".
+// LinkAnswer is how one address answered on the link: tcp is "http
+// <status>", udp and icmp "reply" or "none", and any of them "refused",
+// "timeout" or "error: <text>".
 type LinkAnswer struct {
 	TCP  string `json:"tcp"`
 	UDP  string `json:"udp"`

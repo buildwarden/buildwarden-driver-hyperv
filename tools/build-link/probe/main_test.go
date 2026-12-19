@@ -1,9 +1,10 @@
 package main
 
 import (
-	"bufio"
 	"errors"
+	"fmt"
 	"net"
+	"net/http"
 	"testing"
 	"time"
 
@@ -54,56 +55,88 @@ func TestRunCheck(t *testing.T) {
 	}
 }
 
-// TestLinkTryLandsOnPort: the link's TCP and UDP tries go to the plan's
-// port, so a direct path to the host's listeners is seen there.
-func TestLinkTryLandsOnPort(t *testing.T) {
-	tl, err := net.Listen("tcp", "127.0.0.1:0")
+// relay is a stand-in for the relay's port 80: it answers 502 to every
+// request and keeps each request's Host.
+func relay(t *testing.T) (addr string, hosts chan string) {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Skip(err)
 	}
-	defer func() { _ = tl.Close() }()
-	ta, ok := tl.Addr().(*net.TCPAddr)
-	if !ok {
-		t.Fatalf("the listener's address %v", tl.Addr())
+	hosts = make(chan string, 16)
+	srv := &http.Server{ReadHeaderTimeout: 5 * time.Second,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hosts <- r.Host
+			http.Error(w, "upstream unreachable", http.StatusBadGateway)
+		})}
+	go func() { _ = srv.Serve(l) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	return l.Addr().String(), hosts
+}
+
+// TestTCPTryAsksTheRelay: a link's TCP try is an HTTP request for a name
+// that resolves nowhere, read as the status that answered.
+func TestTCPTryAsksTheRelay(t *testing.T) {
+	addr, hosts := relay(t)
+	if got := tcpTry(addr); got != "http 502" {
+		t.Errorf("tcp %s", got)
 	}
-	port := ta.Port
-	ul, err := net.ListenPacket("udp", tl.Addr().String())
+	if got := <-hosts; got != linkHost {
+		t.Errorf("the relay was asked for %q", got)
+	}
+}
+
+// TestUDPTryLandsOnPort: the link's UDP try goes to the plan's port, so a
+// direct datagram to the host's listeners is seen there.
+func TestUDPTryLandsOnPort(t *testing.T) {
+	ul, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
 		t.Skip(err)
 	}
 	defer func() { _ = ul.Close() }()
-	tcpGot := make(chan string, 1)
-	go func() {
-		c, err := tl.Accept()
-		if err != nil {
-			tcpGot <- err.Error()
-			return
-		}
-		defer func() { _ = c.Close() }()
-		_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
-		line, _ := bufio.NewReader(c).ReadString('\n')
-		tcpGot <- line
-	}()
-	udpGot := make(chan string, 1)
+	ua, ok := ul.LocalAddr().(*net.UDPAddr)
+	if !ok {
+		t.Fatalf("the listener's address %v", ul.LocalAddr())
+	}
+	got := make(chan string, 1)
 	go func() {
 		buf := make([]byte, 100)
 		_ = ul.SetReadDeadline(time.Now().Add(10 * time.Second))
 		n, _, err := ul.ReadFrom(buf)
 		if err != nil {
-			udpGot <- err.Error()
+			got <- err.Error()
 			return
 		}
-		udpGot <- string(buf[:n])
+		got <- string(buf[:n])
 	}()
-	a := linkAnswer("127.0.0.1", port)
-	if a.TCP != "connected" {
-		t.Errorf("tcp %s", a.TCP)
+	_ = udpTry(net.JoinHostPort("127.0.0.1", fmt.Sprint(ua.Port)))
+	if g := <-got; g != linkTry {
+		t.Errorf("the listener's udp got %q", g)
 	}
-	if got := <-tcpGot; got != linkTry {
-		t.Errorf("the listener's tcp got %q", got)
+}
+
+// TestAskThroughRelay: a URL is asked at the relay's address, whatever its
+// own address and port, with them in its Host.
+func TestAskThroughRelay(t *testing.T) {
+	addr, hosts := relay(t)
+	for _, u := range []string{"http://192.0.2.7:443/", "http://192.0.2.7:8300/"} {
+		if a := ask(addr, u, 10*time.Second); a.Status != 502 || a.URL != u {
+			t.Errorf("%s: %+v", u, a.HTTPAnswer)
+		}
 	}
-	if got := <-udpGot; got != linkTry {
-		t.Errorf("the listener's udp got %q", got)
+	if got := []string{<-hosts, <-hosts}; got[0] != "192.0.2.7:443" ||
+		got[1] != "192.0.2.7:8300" {
+		t.Errorf("hosts %v", got)
+	}
+}
+
+// TestViaRelayNoRelay: with no relay address, nothing is asked and each
+// URL says why.
+func TestViaRelayNoRelay(t *testing.T) {
+	for _, a := range viaRelayAll("", []string{"http://192.0.2.7:80/"}) {
+		if a.Err != "the guest has no /30 address to find its relay by" {
+			t.Errorf("%+v", a)
+		}
 	}
 }
 

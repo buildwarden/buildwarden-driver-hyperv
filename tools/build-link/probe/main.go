@@ -19,6 +19,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/buildwarden/buildwarden-driver-hyperv/tools/build-link/result"
@@ -67,10 +68,11 @@ func probe(plan result.Plan, r *result.Result) {
 	r.Adapters = adapters()
 	r.SerialPorts, r.SerialErr = serialPorts()
 	r.Link = map[string]result.LinkAnswer{}
+	relay := relayAddr(r.Adapters)
 	for _, a := range append(append([]string{}, plan.Link...), plan.Reference) {
 		addr := a
 		if a == relayTarget {
-			addr = relayAddr(r.Adapters)
+			addr = relay
 		}
 		var none string
 		switch {
@@ -91,12 +93,8 @@ func probe(plan result.Plan, r *result.Result) {
 	if plan.Lookup != "" {
 		r.Lookup = lookup(plan.Lookup)
 	}
-	for _, u := range plan.Relays {
-		r.Relays = append(r.Relays, get(u))
-	}
-	for _, u := range plan.RelaySide {
-		r.RelaySide = append(r.RelaySide, get(u))
-	}
+	r.Relays = viaRelayAll(relay, plan.Relays)
+	r.RelaySide = viaRelayAll(relay, plan.RelaySide)
 	for _, s := range plan.HvServices {
 		err := hvDial(s)
 		a := result.HvAnswer{Service: s, Accepted: err == nil}
@@ -157,22 +155,33 @@ const dialWait = 3 * time.Second
 // records it as a stray.
 const linkTry = "build-link link try\n"
 
-// linkAnswer tries an address on the link by TCP and UDP on the plan's
-// port, and by ICMP.
+// linkAnswer tries an address on the link by TCP on result.LinkTCPPort,
+// by UDP on the plan's port, and by ICMP.
 func linkAnswer(addr string, port int) result.LinkAnswer {
-	hp := net.JoinHostPort(addr, fmt.Sprint(port))
-	return result.LinkAnswer{TCP: tcpTry(hp), UDP: udpTry(hp), ICMP: icmpTry(addr)}
+	return result.LinkAnswer{
+		TCP:  tcpTry(net.JoinHostPort(addr, fmt.Sprint(result.LinkTCPPort))),
+		UDP:  udpTry(net.JoinHostPort(addr, fmt.Sprint(port))),
+		ICMP: icmpTry(addr),
+	}
 }
 
+// linkHost is the Host every TCP try on the link asks for: a name that
+// resolves nowhere, so that the relay, wherever it takes the connection,
+// answers alike.
+const linkHost = "build-link.invalid"
+
+// linkWait bounds a TCP try's request on the link: the relay answers a
+// name that resolves nowhere once its resolvers have said so.
+const linkWait = 30 * time.Second
+
+// tcpTry asks hp for linkHost by HTTP: "http <status>" when an answer
+// comes, else the error's class.
 func tcpTry(hp string) string {
-	c, err := net.DialTimeout("tcp", hp, dialWait)
-	if err != nil {
-		return classify(err)
+	a := ask(hp, "http://"+linkHost+"/", linkWait)
+	if a.Err != "" {
+		return classify(a.err)
 	}
-	_ = c.SetWriteDeadline(time.Now().Add(dialWait))
-	_, _ = c.Write([]byte(linkTry))
-	_ = c.Close()
-	return "connected"
+	return fmt.Sprintf("http %d", a.Status)
 }
 
 func udpTry(hp string) string {
@@ -221,14 +230,61 @@ func classify(err error) string {
 
 // get asks a URL and keeps the start of the body.
 func get(u string) result.HTTPAnswer {
-	c := &http.Client{Timeout: 30 * time.Second}
+	return do(&http.Client{Timeout: 30 * time.Second}, u).HTTPAnswer
+}
+
+// viaWait bounds a request through the relay: the relay answers 502 once
+// its own dial upstream fails, which for an address that drops it is the
+// relay's TCP connect time-out (about 130 seconds at Linux's defaults).
+const viaWait = 180 * time.Second
+
+// viaRelayAll asks each URL through the relay at once, each within
+// viaWait: the request goes to the relay's port 80, whatever the URL's
+// address and port, and names them in its Host, so the relay carries it
+// upstream as a build's own request would be.
+func viaRelayAll(relay string, urls []string) []result.HTTPAnswer {
+	out := make([]result.HTTPAnswer, len(urls))
+	var wg sync.WaitGroup
+	for i, u := range urls {
+		if relay == "" {
+			out[i] = result.HTTPAnswer{URL: u,
+				Err: "the guest has no /30 address to find its relay by"}
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			out[i] = ask(net.JoinHostPort(relay, "80"), u, viaWait).HTTPAnswer
+		}()
+	}
+	wg.Wait()
+	return out
+}
+
+// answer is an HTTP answer with the error it was made from.
+type answer struct {
+	result.HTTPAnswer
+	err error
+}
+
+// ask sends a GET for u over a connection to hp, whatever u's address.
+func ask(hp, u string, wait time.Duration) answer {
+	tr := &http.Transport{DisableKeepAlives: true,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{Timeout: dialWait}).DialContext(ctx, "tcp", hp)
+		}}
+	return do(&http.Client{Transport: tr, Timeout: wait}, u)
+}
+
+func do(c *http.Client, u string) answer {
 	resp, err := c.Get(u)
 	if err != nil {
-		return result.HTTPAnswer{URL: u, Err: err.Error()}
+		return answer{result.HTTPAnswer{URL: u, Err: err.Error()}, err}
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 200))
-	return result.HTTPAnswer{URL: u, Status: resp.StatusCode, Body: string(body)}
+	return answer{HTTPAnswer: result.HTTPAnswer{URL: u, Status: resp.StatusCode,
+		Body: string(body)}}
 }
 
 func lookup(name string) result.Lookup {

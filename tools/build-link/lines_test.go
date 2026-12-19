@@ -17,7 +17,7 @@ func passingRound() Round {
 	plan := probePlan([]string{"10.0.0.5", "192.168.240.1"},
 		map[string]string{"B": "192.168.240.3", "K": "192.168.240.2"}, 50000,
 		[]string{"0f0f0f0f-0000-4000-8000-000000000001", "11111111-2222-4333-8444-555555555555"})
-	same := result.LinkAnswer{TCP: "connected", UDP: "none", ICMP: "none"}
+	same := result.LinkAnswer{TCP: "http 502", UDP: "none", ICMP: "none"}
 	a := &result.Result{Mode: result.ModeProbe,
 		Adapters:    []result.Adapter{{Name: "Ethernet", Up: true}},
 		SerialPorts: []string{},
@@ -127,7 +127,11 @@ func TestLinesFail(t *testing.T) {
 			r.A.Result.Link["10.0.0.5"] = result.LinkAnswer{TCP: "refused", UDP: "none",
 				ICMP: "reply"}
 		}, "link 10.0.0.5", "fail: answered tcp refused, udp none, icmp reply; 192.0.2.1 " +
-			"answered tcp connected"},
+			"answered tcp http 502"},
+		"a web server on the host answers on the link": {func(r *Round) {
+			r.A.Result.Link["192.168.240.1"] = result.LinkAnswer{TCP: "http 404",
+				UDP: "none", ICMP: "none"}
+		}, "link 192.168.240.1", "fail: answered tcp http 404"},
 		"K's relay answers": {func(r *Round) {
 			r.A.Result.Relays[4].Status = 200
 		}, "relay http://192.168.240.2:80/", "fail: answered 200"},
