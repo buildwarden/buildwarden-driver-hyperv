@@ -20,7 +20,7 @@ a named pipe. The driver is the service's client.
 | The service's interface: the pipe and its descriptor, the request and the response, the operations, the error codes, the client's checks | [`specs/hyperv-service/v3.md`](specs/hyperv-service/v3.md) |
 | What a user sees: install and uninstall, the commands, exit codes and messages, what the service creates on a host, the event log | [`docs/service.md`](docs/service.md) |
 | What a user of the driver sees: commands, settings, messages and fixes, the cache, the files beside the binary | [`docs/driver.md`](docs/driver.md) |
-| The commands | `make build` (writes `dist/warden-driver-hyperv.exe` and `dist/warden-hyperv-service.exe`, windows/amd64), `make warden` and `make conformance` (the pin's `warden.exe` and `driver-conformance.exe`, into `dist/`), `make relay` (the pin's relay program, into `tools/relay-disk/.cache/warden-relay`, for the relay boot disk), `make conformance-static`, `-smoke`, `-qualification` (Windows host), `make pin-core CORE_TAG=<tag>` (the only way the pin moves), `make test`, `make test-live`, `make lint`; [`Makefile`](Makefile) |
+| The commands | `make build` (writes `dist/warden-driver-hyperv.exe` and `dist/warden-hyperv-service.exe`, windows/amd64), `make warden` and `make conformance` (the pin's `warden.exe` and `driver-conformance.exe`, into `dist/`), `make relay` (the pin's relay program, into `tools/relay-disk/.cache/warden-relay`, for the relay boot disk), `make conformance-static`, `-smoke`, `-qualification` (Windows host), `make pin-core CORE_TAG=<tag>` (the only way the pin moves), `make build-link` (the build link's native program, Windows host), `make test`, `make test-live`, `make lint`; [`Makefile`](Makefile) |
 | The driver's code | [`cmd/warden-driver-hyperv`](cmd/warden-driver-hyperv) (the entry), [`internal/hyperv`](internal/hyperv) (the commands: `command.go`, `settings.go`; the probe and doctor; run, reap and clean over one removal routine in `removal.go`; setup; image prepare), [`internal/hyperv/executor`](internal/hyperv/executor) (the guest executor, embedded under the build tag `executor`); everything that touches Windows is in `*_windows.go` |
 | The relay boot disk: the recipe, its inputs lock, the stamps, the boot interface | [`tools/relay-disk/README.md`](tools/relay-disk/README.md); `make relay-disk`, `make relay-disk-check`, `sh tools/relay-disk/recipe_test.sh` |
 | The service's code | [`internal/service/protocol`](internal/service/protocol) (the wire types, patterns and strict decoder), [`internal/service`](internal/service) (the server, the operations, the host layer), [`internal/service/client`](internal/service/client), [`internal/service/install`](internal/service/install), [`cmd/warden-hyperv-service`](cmd/warden-hyperv-service) (Windows only) |
@@ -80,6 +80,23 @@ Installing a service needs an elevated shell, so the round is attended.
   cases say, and undoes every change by its end: the last case, the
   uninstall and the comparison with what the first case recorded, runs
   after a pass and after a failure.
+- The build link's cases (DRV-83, cases 1 to 4) run
+  [`tools/build-link`](tools/build-link) with `make build-link`, from the
+  session's shell, between the install and the uninstall, with no other
+  build running. It runs in one configuration, the service's NAT, or a
+  durable network's with `BUILD_LINK_NETWORK=<name>`, and a round runs it in
+  both: first on the service's NAT; then Jeff, elevated, once no build runs,
+  removes the service's NAT (`Remove-NetNat -Name
+  buildwarden-hyperv-service-nat; Remove-VMSwitch -Name
+  buildwarden-hyperv-service-nat -Force`) and runs `dist\warden.exe setup
+  --driver hyperv --network buildlink`; `make build-link
+  BUILD_LINK_NETWORK=buildlink`; then Jeff, elevated, removes that network
+  (`Remove-NetNat -Name buildlink-nat; Remove-VMSwitch -Name buildlink-nat
+  -Force`), so that the host's NAT is as the round found it (the service
+  makes its own again at the next build). The program needs no elevation.
+  Its evidence is under `dist\build-link-evidence\<UTC time>\` unless
+  `BUILD_LINK_OUT` names a directory; it exits 0, 1 when a line fails and 2
+  when it cannot start.
 - A case that times the service runs
   [`tools/native/service-timing.ps1`](tools/native/service-timing.ps1),
   from the session's shell, between the install and the uninstall: one

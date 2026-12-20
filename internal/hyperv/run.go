@@ -232,7 +232,8 @@ func (b *build) buildOverlay() string {
 	return filepath.Join(b.workDir, "build"+filepath.Ext(base))
 }
 
-// runGuest creates the build VM, attaches it to the build's own segment,
+// runGuest creates the build VM with no COM port and no integration
+// service on, reads that back, attaches it to the build's own segment,
 // starts it and waits for the build.
 func (d *Driver) runGuest(ctx context.Context, b *build, host driver.Host, nw network,
 	seedISO string) error {
@@ -242,20 +243,20 @@ func (d *Driver) runGuest(ctx context.Context, b *build, host driver.Host, nw ne
 		return fmt.Errorf("the build VM's disk: %w", err)
 	}
 	vm := b.buildVM()
-	comPipe := `\\.\pipe\` + vm
-	fmt.Fprintf(b.stderr, "warden: build VM %q COM1 -> %s (attach a serial reader to "+
-		"observe guest boot)\n", vm, comPipe)
 	if err := b.creating(ctx, d.prov.CreateVM(ctx, VMSpec{
-		Name:        vm,
-		Generation:  p.image.Generation,
-		MemoryMB:    driver.OrDefault(p.vm.memoryMB, defaultBuildMemoryMB),
-		CPUs:        driver.OrDefault(p.vm.cpus, defaultBuildCPUs),
-		VHDXPath:    b.buildOverlay(),
-		SeedISO:     seedISO,
-		COMPipePath: comPipe,
-		Adapter:     true,
+		Name:                  vm,
+		Generation:            p.image.Generation,
+		MemoryMB:              driver.OrDefault(p.vm.memoryMB, defaultBuildMemoryMB),
+		CPUs:                  driver.OrDefault(p.vm.cpus, defaultBuildCPUs),
+		VHDXPath:              b.buildOverlay(),
+		SeedISO:               seedISO,
+		NoIntegrationServices: true,
+		Adapter:               true,
 	})); err != nil {
 		return fmt.Errorf("the build VM: %w", err)
+	}
+	if err := checkHostChannels(ctx, d.prov, vm); err != nil {
+		return err
 	}
 	if err := b.creating(ctx, d.prov.StartOnSegment(ctx, vm, b.relayVM(),
 		nw.buildSwitchID)); err != nil {
@@ -278,6 +279,22 @@ func (d *Driver) runGuest(ctx context.Context, b *build, host driver.Host, nw ne
 		<-watched
 	}()
 	host.Wait(ctx)
+	return nil
+}
+
+// checkHostChannels reads back what the build VM has of the host beyond its
+// adapter, before it starts: an integration service that is on, or a COM
+// port wired to a host path, is a defect, and the VM is not started.
+func checkHostChannels(ctx context.Context, prov Provisioner, vm string) error {
+	h, err := prov.HostChannels(ctx, vm)
+	if err != nil {
+		return fmt.Errorf("the build VM: %w", err)
+	}
+	if len(h.Services) > 0 || len(h.COMPorts) > 0 {
+		return defect("the build VM %s reads back with the integration services %s "+
+			"on and the COM ports %s wired to the host; it was not started", vm,
+			joinOrNone(h.Services), joinOrNone(h.COMPorts))
+	}
 	return nil
 }
 

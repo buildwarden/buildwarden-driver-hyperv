@@ -46,3 +46,17 @@ func probeNewFile(dir string) (string, bool) {
 	defer os.Remove(name) //nolint:errcheck
 	return finalPath(name)
 }
+
+// localVolume reports whether root, a drive's root such as C:\, is a fixed
+// or removable volume of this machine: a mapped network drive is not.
+func localVolume(root string) bool {
+	name, err := windows.UTF16PtrFromString(root)
+	if err != nil {
+		return false
+	}
+	switch windows.GetDriveType(name) {
+	case windows.DRIVE_FIXED, windows.DRIVE_REMOVABLE:
+		return true
+	}
+	return false
+}

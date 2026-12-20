@@ -41,8 +41,7 @@ func valueScripts(t *testing.T, mark func(string) string) map[string]struct {
 	add("relayVMScript", relay, relayValues)
 	for _, gen := range []int{1, 2} {
 		vm, vmValues, err := vmScript(VMSpec{Name: mark("name"), Generation: gen,
-			VHDXPath: mark("disk"), SeedISO: mark("iso"), SeedVHDX: mark("seedvhdx"),
-			COMPipePath: mark("pipe")})
+			VHDXPath: mark("disk"), SeedISO: mark("iso"), SeedVHDX: mark("seedvhdx")})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -61,6 +60,10 @@ func valueScripts(t *testing.T, mark func(string) string) map[string]struct {
 		"vmStateScript":  func() (string, psValues) { return vmStateScript(mark("name")) },
 		"guestKVPScript": func() (string, psValues) { return guestKVPScript(mark("name")) },
 		"listVMsScript":  func() (string, psValues) { return listVMsScript(mark("prefix")) },
+		"hostChannelsScript": func() (string, psValues) {
+			return hostChannelsScript(mark("name"))
+		},
+		"diskChainScript": func() (string, psValues) { return diskChainScript(mark("disk")) },
 		"diffDiskScript": func() (string, psValues) {
 			return diffDiskScript(mark("overlay"), mark("base"))
 		},

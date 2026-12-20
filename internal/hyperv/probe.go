@@ -50,7 +50,7 @@ func (d *Driver) Preflight(ctx context.Context, start *driver.Start) error {
 }
 
 // plan makes a build's checks in order: the settings, the files, the token,
-// the network service, then the one read of the host.
+// an --image's chain, the network service, then the one read of the host.
 func (d *Driver) plan(ctx context.Context, start *driver.Start) (*buildPlan, error) {
 	p := &buildPlan{}
 	var err error
@@ -78,6 +78,11 @@ func (d *Driver) plan(ctx context.Context, start *driver.Start) (*buildPlan, err
 		return nil, driver.Fixable(groupFix,
 			"this account's token does not carry Hyper-V Administrators, which "+
 				"every VM operation of a build needs")
+	}
+	if start.Image != "" {
+		if err := checkImageChain(ctx, d.prov, p.image.Chain[0]); err != nil {
+			return nil, err
+		}
 	}
 	if err := d.serviceState(ctx).err(); err != nil {
 		return nil, err

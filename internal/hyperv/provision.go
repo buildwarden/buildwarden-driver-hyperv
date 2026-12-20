@@ -27,6 +27,12 @@ type Provisioner interface {
 	CreateRelayVM(ctx context.Context, spec RelayVMSpec) error
 	// CreateVM creates a VM with no network.
 	CreateVM(ctx context.Context, spec VMSpec) error
+	// HostChannels reads back a VM's integration services that are on and
+	// its COM ports that are wired to a host path.
+	HostChannels(ctx context.Context, name string) (HostChannels, error)
+	// DiskChain is a disk and each parent of it, in the order Hyper-V
+	// opens them: the disk first.
+	DiskChain(ctx context.Context, disk string) ([]string, error)
 	// StartOnSegment connects the build VM's one adapter to the build
 	// switch, found by Id, and starts the VM, only when that Id is exactly
 	// one Private switch and, once connected, the switch's adapters are
@@ -63,8 +69,9 @@ type VMSpec struct {
 	// SeedISO and SeedVHDX are the seed media, either or both.
 	SeedISO  string
 	SeedVHDX string
-	// COMPipePath is the host pipe COM1 is wired to, "" for none.
-	COMPipePath string
+	// NoIntegrationServices disables every integration service Hyper-V
+	// lists for the VM: a build VM's, whose guest uses none of them.
+	NoIntegrationServices bool
 	// Adapter keeps the one adapter New-VM adds, not connected, for
 	// StartOnSegment; without it the VM has no adapter at all.
 	Adapter bool
@@ -186,8 +193,9 @@ func (p psProvisioner) CreateRelayVM(ctx context.Context, spec RelayVMSpec) erro
 	return err
 }
 
-// vmScript creates a VM with its disk, seed media and COM1 pipe, with
-// automatic checkpoints off (a checkpoint would add a layer on the overlay).
+// vmScript creates a VM with its disk and seed media, with automatic
+// checkpoints off (a checkpoint would add a layer on the overlay). It wires
+// no COM port to the host.
 func vmScript(spec VMSpec) (string, psValues, error) {
 	if spec.Name == "" || spec.VHDXPath == "" {
 		return "", nil, fmt.Errorf("VM %q: an empty field in its description", spec.Name)
@@ -221,9 +229,9 @@ func vmScript(spec VMSpec) (string, psValues, error) {
 	if spec.SeedISO != "" {
 		fmt.Fprintf(&b, "Add-VMDvdDrive -VMName $name -Path %s\n", v.add(spec.SeedISO))
 	}
-	if spec.COMPipePath != "" {
-		fmt.Fprintf(&b, "Set-VMComPort -VMName $name -Number 1 -Path %s\n",
-			v.add(spec.COMPipePath))
+	if spec.NoIntegrationServices {
+		b.WriteString("Get-VMIntegrationService -VMName $name | " +
+			"Disable-VMIntegrationService\n")
 	}
 	if gen == 2 {
 		b.WriteString("Set-VMFirmware -VMName $name -SecureBootTemplate " +
@@ -240,6 +248,87 @@ func (p psProvisioner) CreateVM(ctx context.Context, spec VMSpec) error {
 	}
 	_, err = p.ps1(ctx, "creating the VM "+spec.Name, script, values)
 	return err
+}
+
+// HostChannels is what a VM has of the host beyond its network: the
+// integration services that are on and the COM ports wired to a host path,
+// each by name.
+type HostChannels struct {
+	Services []string
+	COMPorts []string
+}
+
+// hostChannelsScript prints every integration service of the VM with
+// whether it is on, and every COM port with its host path.
+func hostChannelsScript(name string) (string, psValues) {
+	var v psValues
+	script := fmt.Sprintf(psStop+`$name = %s
+Get-VMIntegrationService -VMName $name | ForEach-Object { "SERVICE=$($_.Name)|$($_.Enabled)" }
+Get-VMComPort -VMName $name | ForEach-Object { "COM=$($_.Name)|$($_.Path)" }
+'%s'
+`, v.add(name), psDone)
+	return script, v
+}
+
+// parseHostChannels reads hostChannelsScript's lines.
+func parseHostChannels(out string) HostChannels {
+	var h HostChannels
+	for _, kv := range keyValues(out) {
+		name, value, _ := strings.Cut(kv[1], "|")
+		switch {
+		case kv[0] == "SERVICE" && strings.EqualFold(strings.TrimSpace(value), "True"):
+			h.Services = append(h.Services, name)
+		case kv[0] == "COM" && strings.TrimSpace(value) != "":
+			h.COMPorts = append(h.COMPorts, name+" -> "+strings.TrimSpace(value))
+		}
+	}
+	return h
+}
+
+func (p psProvisioner) HostChannels(ctx context.Context, name string) (HostChannels,
+	error) {
+	script, values := hostChannelsScript(name)
+	out, err := p.ps1(ctx, "reading the host channels of the VM "+name, script, values)
+	if err != nil {
+		return HostChannels{}, err
+	}
+	return parseHostChannels(out), nil
+}
+
+// diskChainLimit bounds a chain's read: Hyper-V nests no deeper in practice,
+// and a loop of parents would never end.
+const diskChainLimit = 64
+
+// diskChainScript prints the disk and each parent of it, as Get-VHD reads
+// them, one DISK line each. A disk that cannot be read ends the script.
+func diskChainScript(disk string) (string, psValues) {
+	var v psValues
+	script := fmt.Sprintf(psStop+`$p = %s
+$n = 0
+while ($p) {
+    "DISK=$p"
+    $n++
+    if ($n -gt %d) { throw "the chain is deeper than %d disks" }
+    $p = (Get-VHD -Path $p).ParentPath
+}
+'%s'
+`, v.add(disk), diskChainLimit, diskChainLimit, psDone)
+	return script, v
+}
+
+func (p psProvisioner) DiskChain(ctx context.Context, disk string) ([]string, error) {
+	script, values := diskChainScript(disk)
+	out, err := p.ps1(ctx, "reading the chain of "+disk, script, values)
+	if err != nil {
+		return nil, err
+	}
+	var chain []string
+	for _, kv := range keyValues(out) {
+		if kv[0] == "DISK" {
+			chain = append(chain, kv[1])
+		}
+	}
+	return chain, nil
 }
 
 // segmentScript is the build VM's attach, read and start. It prints what it
