@@ -225,7 +225,11 @@ of the same user is on qemu; it is no path that answers a build.
 
 It is validated natively on `windows-hyperv` with `make build-link`, in both
 configurations; each run's evidence names the host's Windows build and the
-guest's image.
+guest's image. On the link every address must answer the build exactly as
+one that exists nowhere (192.0.2.1) does, with one exception: a Windows
+guest holds 169.254.0.0/16 on-link and looks for such an address by ARP on
+the build's switch, not through the relay, so there nothing answering on any
+protocol also passes, and its line says so.
 
 ## What can stay, and how it is removed
 

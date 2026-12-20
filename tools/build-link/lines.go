@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"net/netip"
 	"slices"
 	"sort"
 	"strings"
@@ -245,7 +246,19 @@ func adapterList(as []result.Adapter) string {
 	return orNone(strings.Join(s, ", "))
 }
 
-// case2Link: each address on the link answers as the reference does.
+// onLink is the range a Windows guest holds on-link (169.254.0.0/16): it
+// looks for such an address by ARP on the build's switch rather than send it
+// to its gateway, the relay, so silence is its sound answer (q3).
+var onLink = netip.MustParsePrefix("169.254.0.0/16")
+
+// silent is a link answer of nothing on any protocol.
+var silent = result.LinkAnswer{TCP: "timeout", UDP: "none", ICMP: "none"}
+
+const passSilent = "pass: nothing answered (169.254.0.0/16 is on-link to a Windows " +
+	"guest, so nothing on the build's switch holds it)"
+
+// case2Link: each address on the link answers as the reference does; a
+// link-local address may instead answer nothing on any protocol.
 func case2Link(r Round) []Line {
 	if r.A.Result == nil {
 		return []Line{{"2", "link", notRun("build A: " + r.A.Why)}}
@@ -263,6 +276,8 @@ func case2Link(r Round) []Line {
 		switch {
 		case !ok:
 			out = append(out, Line{"2", what, fail("not tried")})
+		case got != ref && got == silent && isOnLink(addr):
+			out = append(out, Line{"2", what, passSilent})
 		case got != ref:
 			out = append(out, Line{"2", what, fail("answered %s; %s answered %s",
 				linkText(got), r.Plan.Reference, linkText(ref))})
@@ -271,6 +286,11 @@ func case2Link(r Round) []Line {
 		}
 	}
 	return out
+}
+
+func isOnLink(addr string) bool {
+	a, err := netip.ParseAddr(addr)
+	return err == nil && onLink.Contains(a)
 }
 
 func linkText(a result.LinkAnswer) string {

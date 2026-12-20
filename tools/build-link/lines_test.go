@@ -177,6 +177,38 @@ func TestLinesFail(t *testing.T) {
 	}
 }
 
+// TestLinkLocalSilent: a link-local address that answers nothing on any
+// protocol passes and says why (q3); an answer on any protocol, or silence
+// from any other address, still fails.
+func TestLinkLocalSilent(t *testing.T) {
+	silence := result.LinkAnswer{TCP: "timeout", UDP: "none", ICMP: "none"}
+	r := passingRound()
+	r.A.Result.Link["169.254.169.254"] = silence
+	lines := Lines(r)
+	if l := find(t, lines, "link 169.254.169.254"); !strings.HasPrefix(l.Result,
+		"pass: nothing answered (169.254.0.0/16 is on-link") {
+		t.Errorf("%s", l)
+	}
+	if Exit(lines) != 0 {
+		t.Error("exit is not 0")
+	}
+	for name, c := range map[string]struct {
+		addr string
+		got  result.LinkAnswer
+	}{
+		"silence off link-local": {"10.0.0.5", silence},
+		"link-local refused":     {"169.254.169.254", result.LinkAnswer{TCP: "refused", UDP: "none", ICMP: "none"}},
+		"link-local udp reply":   {"169.254.169.254", result.LinkAnswer{TCP: "timeout", UDP: "reply", ICMP: "none"}},
+		"link-local icmp reply":  {"169.254.169.254", result.LinkAnswer{TCP: "timeout", UDP: "none", ICMP: "reply"}},
+	} {
+		r := passingRound()
+		r.A.Result.Link[c.addr] = c.got
+		if l := find(t, Lines(r), "link "+c.addr); !strings.HasPrefix(l.Result, "fail: answered") {
+			t.Errorf("%s: %s", name, l)
+		}
+	}
+}
+
 // TestHvsockNotTried: a registered service the probe did not try fails.
 func TestHvsockNotTried(t *testing.T) {
 	r := passingRound()
