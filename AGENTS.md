@@ -57,33 +57,94 @@ a named pipe. The driver is the service's client.
 
 ## How `windows-hyperv` validates
 
-Installing a service needs an elevated shell, so the round is attended.
+The service stays installed on the machine between rounds. A round is
+unattended unless the change needs Jeff's elevated shell; the session,
+not elevated and a member of Hyper-V Administrators, runs everything else.
 
 - **A round's binaries** are built in the item's worktree at the pushed
   head: `make test`, `make build`, `make warden`, `make conformance`,
   `make relay-disk`. No
   binary of another branch, clone or release is used, and
   `dist\warden.exe driver list` must show hyperv as the file in the
-  worktree's `dist`. The item's design gives the cases and which of them
-  need Jeff.
-- **Unattended**, a native session runs `make test` and `make build` and
-  none of the cases, and gives the step back with the reason `attended:
-  needs Jeff's elevated shell; run /native attended windows-desktop`.
-- **Attended** (`/native attended windows-desktop`), at the pushed head,
-  after `make test` and `make build` in the item's worktree, with
-  `dist\warden-hyperv-service.exe` of that build and no other binary, the
-  session runs the native cases of the item's design. Jeff runs the
-  elevated steps; the session, non-elevated and a member of Hyper-V
-  Administrators, runs the rest and records every command, exit code and
-  line of evidence. No build runs on the machine during the round. The
-  round may change the machine outside the loop's checkout only as the
-  cases say, and undoes every change by its end: the last case, the
-  uninstall and the comparison with what the first case recorded, runs
-  after a pass and after a failure.
+  worktree's `dist`. The one exception is the service: the cases run
+  against the installed one, which is current as below. The item's design
+  gives the cases and which of them need Jeff.
+- **The service's sources** are the files under `cmd/warden-hyperv-service/`,
+  `internal/service/` and `specs/hyperv-service/`, and the lines of
+  `go.mod` that name `golang.org/x/sys` or `github.com/Microsoft/go-winio`
+  or begin with `go` or `toolchain`. They are the same at two commits when
+  `git diff --quiet <a> <b> -- cmd/warden-hyperv-service internal/service
+  specs/hyperv-service` exits 0 and `git diff <a> <b> -- go.mod` changes
+  none of those lines. The change touches the service when they differ
+  between `git merge-base origin/program/componentization <head>` and the
+  head.
+- **The record.** The machine keeps one line, `<commit> <sha256>`, in
+  `.dev\hyperv-service-installed` in the loop's checkout: the commit the
+  installed service was built at and the SHA-256 that `install` printed.
+  The binary cannot say it: a build in a worktree under the loop's checkout
+  stamps the loop's commit as `vcs.revision`, and the service's version is
+  `dev`. Whoever installs it writes the line after `install` succeeds,
+  from the loop checkout's root, where the path is relative, with the
+  directory it was built in (the machine's clone,
+  `.dev\checkouts\buildwarden\buildwarden-driver-hyperv`, or the item's
+  worktree, `.scratch\buildwarden\buildwarden-driver-hyperv\<item>`):
+  `"$(git -C <that directory> rev-parse HEAD) <sha256>" | Set-Content
+  .dev\hyperv-service-installed`.
+- **Before the round**, after `make build`, the session decides whether the
+  change touches the service. When it does, every round of it is attended
+  and installs the service from its head, even over an earlier head's
+  install, so no check below is given back with the trunk's install: unattended, the session gives the step back as
+  "Attended" says; attended, Jeff's uninstall, install and record come
+  first, and the checks run after them, against the head. Otherwise the
+  checks run first. The session checks, without elevation:
+  `sc.exe query BuildWardenHyperVService` shows `RUNNING`;
+  `dist\warden-hyperv-service.exe request ping` answers `"ok":true`; the
+  record exists and its SHA-256 is that of `Get-FileHash
+  "$env:ProgramFiles\BuildWarden\warden-hyperv-service.exe"`. The service
+  is current when its sources at the record's commit are the same as at
+  the head, for a change that touches the service, and otherwise as at
+  `origin/program/componentization`. For a change that touches the
+  service, a check that fails after Jeff's install from the head is the
+  round's fail, with what it found: the head's service does not run. For
+  one that does not, a check that fails, absent, stopped, unreadable or
+  not current, gives the step back, changing nothing, with the reason
+  `attended: the Hyper-V service is <what the check found; when not
+  current, the record's commit and the last commit to its sources on the
+  trunk, git log -1 --format=%h origin/program/componentization -- <the
+  paths>>; Jeff, elevated, in the machine's clone at
+  origin/program/componentization after make build, runs
+  dist\warden-hyperv-service.exe uninstall; dist\warden-hyperv-service.exe
+  install; and records it with the clone's commit (AGENTS.md, "How
+  windows-hyperv validates")`.
+- **Unattended**, the default: when the change does not touch the
+  service, the service is current and no case of the round needs
+  elevation, the session runs the cases of the item's design against the
+  installed service.
+- **Attended** (`/native attended windows-desktop`), when a case needs
+  elevation (the build link on a durable network, and the install and
+  uninstall cases), or when the change touches the service: every round
+  of such a change, even when the installed service was built at an
+  earlier head of the item, since the service is reinstalled from each
+  head under test. Unattended, the session runs `make test`
+  and `make build` and none of the cases, and gives the step back with the
+  reason `attended: needs Jeff's elevated shell for <the service update or
+  the cases>; run /native attended windows-desktop`. Attended, for a
+  change that touches the service, Jeff runs, elevated, in the item's
+  worktree, `dist\warden-hyperv-service.exe uninstall`, then `install`
+  with that build's file, and the record is written with the worktree's
+  commit, the head; the checks of "Before the round" follow. The service
+  stays installed afterwards, after a pass and after a failure. Jeff runs
+  the elevated steps; the session runs the rest.
+- **Every round** records every command, exit code and line of evidence.
+  No build runs on the machine during the round. The round may change the
+  machine outside the loop's checkout only as the cases say, and undoes
+  every change but the service's install by its end: the last case, the
+  comparison with what the first case recorded, runs after a pass and
+  after a failure.
 - The build link's cases (DRV-83, cases 1 to 4) run
   [`tools/build-link`](tools/build-link) with `make build-link`, from the
-  session's shell, between the install and the uninstall, with no other
-  build running. It runs in one configuration, the service's NAT, or a
+  session's shell, against the installed service, with no other build
+  running. It runs in one configuration, the service's NAT, or a
   durable network's with `BUILD_LINK_NETWORK=<name>`, and a round runs it in
   both: first on the service's NAT; then Jeff, elevated, once no build runs,
   removes the service's NAT (`Remove-NetNat -Name
@@ -99,7 +160,7 @@ Installing a service needs an elevated shell, so the round is attended.
   when it cannot start.
 - A case that times the service runs
   [`tools/native/service-timing.ps1`](tools/native/service-timing.ps1),
-  from the session's shell, between the install and the uninstall: one
+  from the session's shell, against the installed service: one
   `ensure_network`, one `teardown_network` and two requests at once,
   through `warden-hyperv-service.exe request`, with the service's own time
   for each from event 10. Its header says what it needs and what it makes.
