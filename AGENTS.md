@@ -83,21 +83,35 @@ not elevated and a member of Hyper-V Administrators, runs everything else.
   installed service was built at and the SHA-256 that `install` printed.
   The binary cannot say it: a build in a worktree under the loop's checkout
   stamps the loop's commit as `vcs.revision`, and the service's version is
-  `dev`. Whoever installs it writes the line, after `install` succeeds:
-  `"<commit> <sha256>" | Set-Content .dev\hyperv-service-installed`.
-- **Before the round**, after `make build`, the session checks, without
-  elevation: `sc.exe query BuildWardenHyperVService` shows `RUNNING`;
+  `dev`. Whoever installs it writes the line after `install` succeeds,
+  from the loop checkout's root, where the path is relative, with the
+  directory it was built in (the machine's clone,
+  `.dev\checkouts\buildwarden\buildwarden-driver-hyperv`, or the item's
+  worktree, `.scratch\buildwarden\buildwarden-driver-hyperv\<item>`):
+  `"$(git -C <that directory> rev-parse HEAD) <sha256>" | Set-Content
+  .dev\hyperv-service-installed`.
+- **Before the round**, after `make build`, the session decides whether the
+  change touches the service. When it does, the installed service is not
+  the head's until Jeff installs it, so no check below is given back with
+  the trunk's install: unattended, the session gives the step back as
+  "Attended" says; attended, Jeff's uninstall, install and record come
+  first, and the checks run after them, against the head. Otherwise the
+  checks run first. The session checks, without elevation:
+  `sc.exe query BuildWardenHyperVService` shows `RUNNING`;
   `dist\warden-hyperv-service.exe request ping` answers `"ok":true`; the
   record exists and its SHA-256 is that of `Get-FileHash
   "$env:ProgramFiles\BuildWarden\warden-hyperv-service.exe"`. The service
   is current when its sources at the record's commit are the same as at
   the head, for a change that touches the service, and otherwise as at
-  `origin/program/componentization`. A check that fails, absent, stopped,
-  unreadable or not current, gives the step back, changing nothing, with
-  the reason `attended: the Hyper-V service is <what the check found; when
-  not current, the record's commit and the last commit to its sources on
-  the trunk, git log -1 --format=%h origin/program/componentization --
-  <the paths>>; Jeff, elevated, in the machine's clone at
+  `origin/program/componentization`. For a change that touches the
+  service, a check that fails after Jeff's install from the head is the
+  round's fail, with what it found: the head's service does not run. For
+  one that does not, a check that fails, absent, stopped, unreadable or
+  not current, gives the step back, changing nothing, with the reason
+  `attended: the Hyper-V service is <what the check found; when not
+  current, the record's commit and the last commit to its sources on the
+  trunk, git log -1 --format=%h origin/program/componentization -- <the
+  paths>>; Jeff, elevated, in the machine's clone at
   origin/program/componentization after make build, runs
   dist\warden-hyperv-service.exe uninstall; dist\warden-hyperv-service.exe
   install; and records it with the clone's commit (AGENTS.md, "How
@@ -114,9 +128,10 @@ not elevated and a member of Hyper-V Administrators, runs everything else.
   the cases>; run /native attended windows-desktop`. Attended, for a
   change that touches the service, Jeff runs, elevated, in the item's
   worktree, `dist\warden-hyperv-service.exe uninstall`, then `install`
-  with that build's file, and the record is written with the head; the
-  service stays installed afterwards, after a pass and after a failure.
-  Jeff runs the elevated steps; the session runs the rest.
+  with that build's file, and the record is written with the worktree's
+  commit, the head; the checks of "Before the round" follow. The service
+  stays installed afterwards, after a pass and after a failure. Jeff runs
+  the elevated steps; the session runs the rest.
 - **Every round** records every command, exit code and line of evidence.
   No build runs on the machine during the round. The round may change the
   machine outside the loop's checkout only as the cases say, and undoes
