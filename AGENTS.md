@@ -91,9 +91,9 @@ not elevated and a member of Hyper-V Administrators, runs everything else.
   `"$(git -C <that directory> rev-parse HEAD) <sha256>" | Set-Content
   .dev\hyperv-service-installed`.
 - **Before the round**, after `make build`, the session decides whether the
-  change touches the service. When it does, the installed service is not
-  the head's until Jeff installs it, so no check below is given back with
-  the trunk's install: unattended, the session gives the step back as
+  change touches the service. When it does, every round of it is attended
+  and installs the service from its head, even over an earlier head's
+  install, so no check below is given back with the trunk's install: unattended, the session gives the step back as
   "Attended" says; attended, Jeff's uninstall, install and record come
   first, and the checks run after them, against the head. Otherwise the
   checks run first. The session checks, without elevation:
@@ -116,13 +116,16 @@ not elevated and a member of Hyper-V Administrators, runs everything else.
   dist\warden-hyperv-service.exe uninstall; dist\warden-hyperv-service.exe
   install; and records it with the clone's commit (AGENTS.md, "How
   windows-hyperv validates")`.
-- **Unattended**, the default: when the service is current and no case of
-  the round needs elevation, the session runs the cases of the item's
-  design against the installed service.
-- **Attended** (`/native attended windows-desktop`), when the change
-  touches the service and the installed one is not the head's, or when a
-  case needs elevation: the build link on a durable network, and the
-  install and uninstall cases. Unattended, the session runs `make test`
+- **Unattended**, the default: when the change does not touch the
+  service, the service is current and no case of the round needs
+  elevation, the session runs the cases of the item's design against the
+  installed service.
+- **Attended** (`/native attended windows-desktop`), when a case needs
+  elevation (the build link on a durable network, and the install and
+  uninstall cases), or when the change touches the service: every round
+  of such a change, even when the installed service was built at an
+  earlier head of the item, since the service is reinstalled from each
+  head under test. Unattended, the session runs `make test`
   and `make build` and none of the cases, and gives the step back with the
   reason `attended: needs Jeff's elevated shell for <the service update or
   the cases>; run /native attended windows-desktop`. Attended, for a
