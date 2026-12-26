@@ -175,7 +175,8 @@ func (d *Driver) findBuilds(ctx context.Context, root string) (byVM, byDir []str
 // build or prepare can be using it: warden named no live build, no build's
 // host lock is held, the prepare lock is free, and no VM on the host has a
 // disk, or a parent of one, under it. Otherwise it removes nothing of the
-// cache and says why. The relay disk is not in the cache.
+// cache and says why. The relay's release is in warden's
+// cache, not in this one.
 func (d *Driver) cleanCache(ctx context.Context, req *drivercmd.CleanRequest,
 	w io.Writer) (bool, error) {
 	var set driver.Settings = noSettings{}

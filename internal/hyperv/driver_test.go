@@ -8,13 +8,13 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/buildwarden/buildwarden/driver"
 	"github.com/buildwarden/buildwarden/driver/drivercmd"
-	"github.com/buildwarden/buildwarden/driver/relaysource"
 
 	"github.com/buildwarden/buildwarden-driver-hyperv/internal/service/protocol"
 )
@@ -47,6 +47,12 @@ type settings struct {
 
 func (s settings) String(name string) (string, bool) { v, ok := s.m[name]; return v, ok }
 func (s settings) Bool(name string) (bool, bool)     { return s.m[name] == "true", s.m[name] != "" }
+func (s settings) Int(name string) (int, bool) {
+	n, err := strconv.Atoi(s.m[name])
+	return n, err == nil
+}
+func (s settings) Decode(string, any) (bool, error) { return false, nil }
+func (s settings) Source(name string) string        { return "warden.toml [driver] " + name }
 func (s settings) Age(name string) (time.Duration, bool) {
 	d, err := time.ParseDuration(s.m[name])
 	return d, err == nil
@@ -218,67 +224,6 @@ func TestServiceState(t *testing.T) {
 	}
 }
 
-// diskSource is a relay source with a disk at path, of the origin given.
-type diskSource struct{ path, origin string }
-
-func (s diskSource) Relay(context.Context) (*relaysource.Relay, error) {
-	return &relaysource.Relay{Origin: s.origin, Files: map[relaysource.RelayRole]relaysource.RelayFile{
-		relaysource.RelayDisk: {Path: s.path}}}, nil
-}
-
-// stampedDisk writes a relay disk and its stamp of the channel given, 0
-// for none, and returns the disk's path.
-func stampedDisk(t *testing.T, channel string) string {
-	t.Helper()
-	disk := filepath.Join(t.TempDir(), relayDiskName)
-	if err := os.WriteFile(disk, []byte("disk"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if channel != "" {
-		if err := os.WriteFile(relayStampPath(disk),
-			[]byte("WARDEN_LINK_CHANNEL="+channel+"\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return disk
-}
-
-// TestRelayDisk: accepted only beside the driver, a regular file, with the
-// stamp of this driver's channel; each refusal names the recipe and no
-// release or download.
-func TestRelayDisk(t *testing.T) {
-	ctx := context.Background()
-	good := stampedDisk(t, "2")
-	if disk, err := relayDisk(ctx, diskSource{good, "bundled"}, "dir"); err != nil ||
-		disk != good {
-		t.Fatalf("a stamped disk: %q, %v", disk, err)
-	}
-	cases := map[string]struct {
-		src  relaysource.RelaySource
-		want string
-	}{
-		"missing":      {noRelay{}, "is not beside the driver (looked in dir)"},
-		"source tree":  {diskSource{good, "source tree"}, "is not beside the driver"},
-		"a directory":  {diskSource{t.TempDir(), "bundled"}, "is not beside the driver"},
-		"no stamp":     {diskSource{stampedDisk(t, ""), "bundled"}, "has no link-channel stamp"},
-		"other stamp":  {diskSource{stampedDisk(t, "1"), "bundled"}, "holds link channel 1; this driver needs 2"},
-		"broken stamp": {diskSource{stampedDisk(t, "x"), "bundled"}, "the relay boot disk"},
-	}
-	for name, c := range cases {
-		_, err := relayDisk(ctx, c.src, "dir")
-		if err == nil {
-			t.Errorf("%s: accepted", name)
-			continue
-		}
-		msg, fix := fixable(t, err)
-		if !strings.Contains(msg, c.want) ||
-			!strings.Contains(fix, "tools/relay-disk/make-disk.sh") ||
-			strings.Contains(fix, "http") || strings.Contains(fix, "release") {
-			t.Errorf("%s: %s / %s", name, msg, fix)
-		}
-	}
-}
-
 func TestStoreOf(t *testing.T) {
 	d := testDriver(t)
 	abs := t.TempDir()
@@ -341,14 +286,13 @@ func TestListAndManifest(t *testing.T) {
 	}
 }
 
-// readyDriver is a test driver whose every check of a build passes: a
-// stamped relay disk, a prepared base in the store, a healthy host.
+// readyDriver is a test driver whose every check of a build passes: a relay
+// release, a prepared base in the store, a healthy host.
 func readyDriver(t *testing.T) (*Driver, *fakePS, *driver.Start) {
 	t.Helper()
 	d := testDriver(t)
 	ps := withPS(d)
 	ps.on("HYPERVISOR=", healthyHost)
-	d.relay = diskSource{stampedDisk(t, "2"), "bundled"}
 	dir := t.TempDir()
 	s := store{dir: dir}
 	base := filepath.Join(dir, "base.vhdx")
@@ -368,8 +312,8 @@ func readyDriver(t *testing.T) (*Driver, *fakePS, *driver.Start) {
 		t.Fatal(err)
 	}
 	start := &driver.Start{BuildID: testID, TempDir: t.TempDir(),
-		ClaimToken: strings.Repeat("ab", 32),
-		Settings:   settings{m: map[string]string{"cache-dir": dir}}}
+		ClaimToken: strings.Repeat("ab", 32), DiagnosticsDir: t.TempDir(),
+		Settings: settings{m: map[string]string{"cache-dir": dir}}}
 	return d, ps, start
 }
 
@@ -412,8 +356,10 @@ func TestPreflight(t *testing.T) {
 				return nil, driver.Fixable("f", "built without the guest executor")
 			}
 		}, "built without the guest executor"},
-		{"relay disk", func(d *Driver, _ *driver.Start) { d.relay = noRelay{} },
-			"is not beside the driver"},
+		{"relay size", func(_ *Driver, s *driver.Start) {
+			set, _ := s.Settings.(settings)
+			set.m["relay-cpus"] = "33"
+		}, "33 is more than the 32 CPUs that this host has"},
 		{"image", func(_ *Driver, s *driver.Start) { s.Image = "guest.qcow2" },
 			"neither a .vhd nor a .vhdx"},
 		{"network name", func(_ *Driver, s *driver.Start) {
@@ -451,7 +397,8 @@ func TestDoctor(t *testing.T) {
 		"Network service ...................... BuildWardenHyperVService answering, " +
 			"protocol 3, version v1.2.3",
 		"Earlier service WardenHyperV ......... registered (running); not used by this driver",
-		"Relay boot disk", "(link channel 2)",
+		"Relay ................................ hyperv-vm/v1 from " + defaultRelaySource +
+			" (by the driver's default), check none, ", " CPUs, the release's memory",
 		"Guest executor ....................... embedded, buildwarden",
 		"Image cache", "Prepared base", "VM lifecycle",
 		"Build network ........................ no durable network configured: none " +
@@ -474,7 +421,8 @@ func TestDoctor(t *testing.T) {
 	d.link = &fakeService{dialErr: errors.New("x")}
 	d.executor = func() ([]byte, error) { return nil, driver.Fixable("f", "no executor") }
 	out.Reset()
-	req.Settings = settings{m: map[string]string{"cache-dir": t.TempDir()}}
+	req.Settings = settings{m: map[string]string{"cache-dir": t.TempDir(),
+		"relay-cpus": "0"}}
 	blocked, err = d.Doctor(ctx, req)
 	if err != nil || !blocked {
 		t.Fatalf("blocked=%v, %v", blocked, err)
@@ -482,7 +430,8 @@ func TestDoctor(t *testing.T) {
 	for _, row := range []string{
 		"Network service ...................... BLOCKED: BuildWardenHyperVService is " +
 			"installed but not running",
-		`Relay boot disk ...................... BLOCKED: not beside the driver (C:\tools\warden)`,
+		"Relay ................................ BLOCKED: warden.toml [driver] relay-cpus: " +
+			"0 is below the floor of 1",
 		"Guest executor ....................... BLOCKED: no executor",
 		"VM lifecycle ......................... BLOCKED",
 		"Build network ........................ BLOCKED: this host already has the NAT other-nat",

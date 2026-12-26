@@ -33,7 +33,8 @@ func Command() *drivercmd.Driver {
 			Vendor: "buildwarden", BugURL: BugURL,
 			Capabilities: drivercmd.Capabilities{VM: true, Keep: "running",
 				Exited: true, Containerfile: "ignore", GuestOS: []string{imageOS},
-				ImageOS: []string{imageOS}, DefaultImageOS: imageOS},
+				ImageOS: []string{imageOS}, DefaultImageOS: imageOS,
+				RelayShapes: []string{relayEntry}},
 			Settings: Settings},
 		Preflight: func(ctx context.Context, start *driver.Start) error {
 			return New().Preflight(ctx, start)

@@ -19,17 +19,20 @@ The driver reads no environment variable. Everything it is told comes from
 | What | Where | How it gets there |
 |---|---|---|
 | `warden-driver-hyperv.exe` | on `PATH` or beside `warden.exe` | `make build` in this repository writes it to `dist\`, with the guest executor inside |
-| `hyperv-relay-boot.vhdx` and `hyperv-relay-boot.link-channel` | beside `warden-driver-hyperv.exe`, and nowhere else | `make relay-disk` (`tools/relay-disk/make-disk.sh`), in Git Bash with WSL, or on Linux; it writes them to `dist\` |
-| `hyperv-relay-boot.source` | beside the disk; the driver never reads it | the same recipe writes it, to tell a current disk from a stale one |
+| The relay | `warden`'s cache, `%LOCALAPPDATA%\warden` | the driver downloads it at the first build; see "The relay" |
 | The Hyper-V network service | installed once, from an elevated shell: `warden-hyperv-service.exe install` | `make build` writes it to `dist\`; see [`service.md`](service.md) |
 | A prepared Windows base image | the driver's cache | `warden image prepare --driver hyperv`, once before the first build |
 | The account | a member of Hyper-V Administrators | add it, then sign out and in again |
 
-The driver, the relay disk and the service are built from one commit of this
-repository. A driver built with plain `go build` has no guest executor: it
-answers `describe`, `doctor`, `setup`, `reap`, `clean` and the image
-commands, and refuses a build with `this warden-driver-hyperv.exe was built
-without the guest executor`; build it with `make build`.
+The driver and the service are built from one commit of this repository. The
+files `hyperv-relay-boot.vhdx`, `hyperv-relay-boot.link-channel` and
+`hyperv-relay-boot.source`, which an earlier version of this driver read
+beside itself, are no longer read and can be deleted.
+
+A driver built with plain `go build` has no guest executor: it answers
+`describe`, `doctor`, `setup`, `reap`, `clean` and the image commands, and
+refuses a build with `this warden-driver-hyperv.exe was built without the
+guest executor`; build it with `make build`.
 
 `warden doctor --driver hyperv` shows every check of a build as one row each
 and ends `Not ready: <first reason>` when one blocks. It changes nothing on
@@ -60,8 +63,12 @@ driver's: the network service is managed only by `warden-hyperv-service.exe`.
 | | `[driver.hyperv] windows_image_update` | image prepare | `auto` (pick up new media at that URL) or `reuse` |
 | | `[driver] image_refresh_after` | build | age at which a prepared image is refreshed in the background (default 7 days) |
 | | `[driver] image_min_grace` | build | least evaluation grace a build needs (default 24 hours) |
+| | `[driver] relay_source`, `relay_shapes`, `relay_verify`, `relay_memory_mb`, `relay_cpus` | build, doctor | the relay and the size of its VM; see "The relay" |
 | `--nat-prefix`, `--host-ip` | | setup | the durable NAT's prefix and the host's address in it (default `192.168.240.0/20`, `192.168.240.1`) |
 | `--sha256`, `--force`, `--name`, `--keep-vms` | | image prepare | pin and verify the download; fetch again; the registry name; keep the prepare VM |
+
+A key given under `[driver]` is read under `[driver.hyperv]` first, for this
+driver alone.
 
 The keys that had a name under `[vm]` (`network`, `windows_image`,
 `windows_image_update`, `image_refresh_after`, `image_min_grace`) are still
@@ -70,6 +77,76 @@ no slot switch.
 
 `--image <file>` boots a prepared disk as it is: `.vhd` is generation 1 and
 `.vhdx` generation 2. A `.vhdx` cannot be made to boot generation 1.
+
+## The relay
+
+The relay VM boots the `hyperv-vm/v1` entry of a
+[buildwarden-relay](https://github.com/buildwarden/buildwarden-relay) release: a
+disk whose one service is the relay. The driver runs one release unless you
+name another, `v1.0.0-dev.1`, which it downloads once into
+`%LOCALAPPDATA%\warden` and says so:
+
+```
+[warden] Downloading relay 1.0.0-dev.1 from https://github.com/buildwarden/buildwarden-relay/releases/download/v1.0.0-dev.1/
+```
+
+These keys, in `[driver.hyperv]` for this driver alone or in `[driver]` for
+every driver that reads them, choose the relay and the size of its VM
+([Configuration](https://github.com/buildwarden/buildwarden/blob/main/docs/book/src/guide/configuration.md)
+has what each accepts):
+
+| Key | Default | Accepts |
+|---|---|---|
+| `relay_source` | the release above | an `https` URL or a path of a release |
+| `relay_shapes` | `["hyperv-vm/v1"]` | `hyperv-vm/v1`, the one entry this driver runs |
+| `relay_verify` | `none` | `none`, `manifest`, or `sha256:<hex>` of the release's manifest |
+| `relay_memory_mb` | what the release states: 512 in the one above | an even number, from that figure to the host's memory |
+| `relay_cpus` | 4, or half the host's logical processors, rounded up, whichever is lower | 1 to the host's logical processors |
+
+```toml
+[driver.hyperv]
+relay_source = 'D:\relay\v1.0.0-dev.1'
+relay_verify = "manifest"
+relay_memory_mb = 1024
+relay_cpus = 2
+```
+
+A source that cannot be read, a check that fails and a size out of its range
+are each an error before any VM exists: no other source is tried, and no size
+is raised or lowered to fit. `warden doctor --driver hyperv` checks the keys
+without downloading, and shows them on its `Relay` row; what depends on the
+release, `relay_memory_mb`'s least value among it, is checked by the build. To
+use a release with no network, download its files into a directory and name it
+as `relay_source`.
+
+The disk is copied into the build's work directory before it is checked, and
+Hyper-V opens the copy, never the cache's: the relay VM writes to a
+differencing disk over it. The disk is not signed for Secure Boot, so the
+relay VM has it off. Its Time Synchronization service is turned on and read
+back on before it starts, since the relay judges certificates by its clock.
+
+This release also takes `[relay] trailing_download_timeout_seconds`, how long
+the relay waits, when a build completes, for downloads still running
+([Configuration](https://github.com/buildwarden/buildwarden/blob/main/docs/book/src/guide/configuration.md#downloads-still-running-when-a-build-completes-relay-trailing_download_timeout_seconds)).
+With an older one in `relay_source`, a build that sets it stops at the claim.
+
+**`relay.log`**, in the build's output directory, is the relay VM's console,
+from its first line until the VM is off: the image's boot and the relay's own
+log. `-v` shows it on standard error as it comes. Were a relay to print the
+build's claim token, it is written as `<claim token>`. When part of the
+console could not be read or written, a line says so:
+`[warden] warning: the relay VM's console is not whole in <output>\relay.log:
+<error>`.
+
+A relay VM that powers off before it is claimed ends the build within
+seconds, with the last lines of its console:
+
+```
+[warden] ERROR: the relay exited before it was claimed: the relay VM warden-relay-<id> powered off: <the console's last lines, joined by " / ">; its console is in <output>\relay.log
+```
+
+A relay VM whose kernel panics stops and stays on: that build ends when the
+claim's own time is up, and `relay.log` has the reason.
 
 ## The network
 
@@ -123,12 +200,13 @@ for `host_failed` and `internal`.
 
 ## A build
 
-The driver checks, in order: the settings; the relay disk, the executor,
-the cache and the prepared image; the account's token; the chain of an
-`--image`; the service; and then, in one read, the host (the hypervisor, the
+The driver checks, in order: the settings; the relay's keys and its VM's
+size, the executor, the cache and the prepared image; the account's token;
+the chain of an `--image`; the service; and then, in one read, the host (the hypervisor, the
 NAT the build would use, the resolvers). The first check that fails refuses
 the build before anything exists. Then it saves the build's state file, makes
-the work directory, asks the service for the network (refusing a switch the
+the work directory, gets the relay's release into it and checks the size of
+its VM against it, asks the service for the network (refusing a switch the
 service found rather than created), starts the relay VM
 (`warden-relay-<id>`), and, once `warden` has claimed the relay, the build VM
 (`warden-build-<id>`), with no COM port and no integration service on, read
@@ -177,14 +255,17 @@ How each is made for the build:
 - **No COM port.** The build VM's COM ports are wired to nothing on the
   host; the guest's writes to COM1 are best effort, so a build runs the same.
   A boot that fails is read from `build-output.log`, and the disk kept with
-  `--keep-vms`. The relay VM keeps its COM1: it is the relay's console, and
-  its init reads nothing from it.
+  `--keep-vms`. The relay VM keeps its COM1: it is the relay's console, which the driver
+  reads into `relay.log`, and the relay's image takes no input from it.
 - **No integration service.** Every integration service Hyper-V lists for
   the build VM (Guest Service Interface, Heartbeat, Key-Value Pair Exchange,
   Shutdown, Time Synchronization, VSS, and any other) is disabled at its
   creation and read back before it starts; one that is on is a defect and
-  the VM is not started. The guest keeps the clock its firmware took at
-  boot. The prepare VM, which runs outside any build, keeps its services.
+  the VM is not started. So nothing of the host sets the guest's
+  clock while the build runs. It is corrected once, as the build starts and
+  before anything connects: Hyper-V starts the VM's clock at the host's local
+  time, and the first line of the guest's bootstrap moves it by the difference
+  between the host's and the guest's time zones. The prepare VM, which runs outside any build, keeps its services.
 - **Only a switch made for it.** A build whose switch `warden-<id>` the
   service found rather than created is refused before any VM; the check at
   the build VM's start (one Private switch, exactly the two VMs) stays.
@@ -200,12 +281,12 @@ a part:
 - **The NAT's Internal switch** is the relay VM's upstream, as QEMU's user
   network is a qemu relay VM's. No build VM's adapter is on it: every relay's
   second adapter is, with the host's vNIC and every other build's relay, kept
-  ones running. The relay disk's init accepts on that adapter only
+  ones running. The relay's image accepts on that adapter only
   established traffic and new TCP 8301, and the claim listener closes once
   answered, so a claimed relay answers nothing another relay dials; in the
   window before another build's claim, that relay's claim listener answers
   and asks for its token. This rests on every VM on the NAT being a relay
-  whose init drops new upstream flows: a VM that is not one, or a relay from
+  whose image drops new upstream flows: a VM that is not one, or a relay from
   an older disk (the linked driver's, sharing the NAT), can answer a build
   through its relay with nothing checked or refused.
 - **Hyper-V sockets** are a channel the hypervisor gives every VM, as the
@@ -216,20 +297,38 @@ a part:
   Desktop's Hyper-V backend, for one) can answer a build there, with nothing
   checked or refused.
 
-The relay's limit: through its relay a build reaches the host's vNIC on the
-NAT, the LAN and 169.254.169.254, each recorded in its ledger, since a
-vm-mode relay refuses only its own build link. That is the relay's, not this
-driver's. Hyper-V's management (VMConnect, the synthetic keyboard, connecting
-an adapter) is the control of the build's own user over its VMs, as a process
-of the same user is on qemu; it is no path that answers a build.
+Hyper-V's management (VMConnect, the synthetic keyboard, connecting an
+adapter) is the control of the build's own user over its VMs, as a process of
+the same user is on qemu; it is no path that answers a build.
+
+**What a build reaches through its relay** is the relay's reach, not the build
+link's. The relay VM's upstream is the NAT, on which the host holds an address
+(`192.168.240.1` on the service's own). The relay answers `502` for loopback,
+private and link-local addresses and the cloud metadata addresses, so a build
+does not reach the host at its address on the NAT, another build's relay, the
+LAN or `169.254.169.254`. Each attempt is in the ledger.
+
+- **Your host's own public address is reached.** An address of the host that
+  is not private (a server's public IPv4, or a VPN's address in
+  `100.64.0.0/10`) is an upstream like any other: through its relay and
+  WinNAT, a build reaches what the host listens on there, from inside the
+  host's firewall, and the ledger records it. Bind a service that no build may
+  reach to the host's loopback.
+- **`[vm] upstream_allow`** lets builds reach the private addresses it lists
+  ([Configuration](https://github.com/buildwarden/buildwarden/blob/main/docs/book/src/guide/configuration.md#private-addresses-a-build-may-reach-vm-upstream_allow)).
+  List a service's own address. The host's address on the NAT opens every
+  service the host listens on there, whatever its port.
 
 It is validated natively on `windows-hyperv` with `make build-link`, in both
 configurations; each run's evidence names the host's Windows build and the
 guest's image. On the link every address must answer the build exactly as
 one that exists nowhere (192.0.2.1) does, with one exception: a Windows
 guest holds 169.254.0.0/16 on-link and looks for such an address by ARP on
-the build's switch, not through the relay, so there nothing answering on any
-protocol also passes, and its line says so.
+the build's switch, not through the relay, so there nothing answering on any protocol also passes, and its line says so. Through the relay, the
+relay's own loopback, each private address of the host and `169.254.169.254`
+must answer `502` and be in the ledger. An address of the host that is not
+private must be carried and recorded, on a line that says so; on a host that
+has none, a line says that instead.
 
 ## What can stay, and how it is removed
 
@@ -256,8 +355,9 @@ build is the one object `clean` reports and does not remove.
 `warden clean --cache --driver hyperv` also removes the driver's cache, but
 only when no build is running, no image prepare is running, and no VM on the
 host uses a disk in it; otherwise it prints `Keeping the cache <dir>:
-<reason>` and fails with `the cache <dir> was kept: <reason>`. The relay
-disk is not in the cache. The reasons:
+<reason>` and fails with `the cache <dir> was kept:
+<reason>`. The relay's release is not in it but in `warden`'s cache,
+`%LOCALAPPDATA%\warden`, which `warden clean --cache` removes. The reasons:
 
 | Reason | What it means |
 |---|---|
@@ -291,19 +391,20 @@ The host, in any command that reads it:
 | `the hyperv driver runs on Windows only` | run it on a Windows host with Hyper-V |
 | `could not read this host's addresses: <error>` | run `warden doctor --driver hyperv` |
 
-The files beside the driver, and the executor. `<dir>` is the driver's
-directory and `<v>` its version; the fix of the first four is one text:
-build the disk from this driver's source at `<v>`
-(`tools/relay-disk/make-disk.sh`, in Git Bash, needs WSL), then put
-`hyperv-relay-boot.vhdx` and `hyperv-relay-boot.link-channel` in `<dir>`.
+The relay, the size of its VM, and the executor. `<place>` is the file, the
+table and the key that set a value. The refusals of a release that cannot be
+read, or whose check fails, are the same for every driver and name their own
+fix.
 
 | Message | Fix |
 |---|---|
-| `the relay boot disk hyperv-relay-boot.vhdx is not beside the driver (looked in <dir>)` | build it and put it there, as above |
-| `the relay boot disk <path> has no link-channel stamp (<stamp path>)` | the same: the stamp is written with the disk |
-| `the relay boot disk <path> holds link channel <n>; this driver needs 2` | the same: the disk is of another driver version |
-| `the relay boot disk <path>: <error>` (a stamp that cannot be read) | the same |
-| `<what> <dir> is redirected by Windows app virtualization to <place>, where Hyper-V cannot see it`, `<path> exists only in a Windows app-package copy (<place>), where Hyper-V cannot see it` | for the relay disk: move the driver and its relay boot disk to a folder outside `AppData`, or run from a terminal that is not started by a packaged app; for the cache: set `[driver.hyperv] cache_dir` to a folder outside `AppData` and prepare again, or use such a terminal |
+| `<place>: <n> is below the floor of 1, the fewest CPUs a relay VM runs with`, `<place>: <n> is more than the <m> CPUs that this host has` | set `relay_cpus` from 1 to `<m>`, or remove it for the default |
+| `<place>: <n> is more than the <m> MiB that this host has` | set it to `<m>` or less |
+| `<place>: <n> MiB is below the floor of <m> MiB, which the relay release <version> from <source> states for hyperv-vm/v1` | set it to `<m>` or more, or remove it to use `<m>` |
+| `<place>: <n> MiB is not a multiple of 2, which Hyper-V needs of a VM's memory` | set it to `<n-1>` or `<n+1>` |
+| `the relay release <source> states <n> MiB for hyperv-vm/v1, which is not a multiple of 2, which Hyper-V needs of a VM's memory` | set `relay_memory_mb` to `<n+1>` |
+| the relay refuses a field of the claim it does not know | set `relay_source` to a newer relay release, or remove it to use this driver's default |
+| `<what> <dir> is redirected by Windows app virtualization to <place>, where Hyper-V cannot see it`, `<path> exists only in a Windows app-package copy (<place>), where Hyper-V cannot see it` | for the build's work directory: pass `--tmpdir` a folder outside `AppData`; for the cache: set `[driver.hyperv] cache_dir` to a folder outside `AppData` and prepare again, or use such a terminal |
 | `this warden-driver-hyperv.exe was built without the guest executor` | build it with `make build` in this driver's source, which embeds `warden-io` |
 
 The cache and the images:
@@ -402,8 +503,7 @@ The cache is `%LOCALAPPDATA%\buildwarden\hyperv` unless `[driver.hyperv]
 cache_dir` names an absolute path. Hyper-V cannot open files a packaged app's
 terminal redirects under `AppData`: set `cache_dir` to a folder outside
 `AppData` and prepare again, or run from a terminal that is not started by a
-packaged app; for the relay disk, move the driver and its disk to a folder
-outside `AppData`.
+packaged app.
 
 ## Beside a warden that has its own Hyper-V driver
 
@@ -418,7 +518,9 @@ with `--driver hyperv` goes to it. On such a host:
   place: `warden image prepare --driver hyperv --source <path of that base>`.
   The file stays the earlier store's, which may delete it; a build then
   names the missing file and the fix, `warden image prepare --driver hyperv`.
-- This driver reads only the relay disk beside itself.
+- This driver runs the relay release that `relay_source` names, or its own
+  default ("The relay"). It reads no relay boot disk, the one that `warden`'s
+  own driver uses among them.
 - `setup` makes no slot switches; ones already there are left as they are
   and named as not used.
 - `warden clean --cache --driver hyperv` removes this driver's cache, and

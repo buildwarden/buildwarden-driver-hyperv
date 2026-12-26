@@ -18,7 +18,7 @@ import (
 
 // Config is what a run is told.
 type Config struct {
-	// Dist holds warden.exe, the driver, its relay disk and the probe.
+	// Dist holds warden.exe, the driver and the probe.
 	Dist string
 	// Out is where the evidence goes.
 	Out string
