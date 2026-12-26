@@ -267,10 +267,12 @@ func TestExplicitImage(t *testing.T) {
 		}
 	}
 	caps := Command().Describe.Capabilities
-	if !slices.Equal(caps.GuestOS, []string{"windows"}) ||
+	// The guests are describe's own list, no longer a capability; the check is
+	// the same: Windows and no other.
+	if !slices.Equal(Command().Describe.Guests, []string{"vm:windows/amd64"}) ||
 		!slices.Equal(caps.ImageOS, []string{"windows"}) ||
 		caps.DefaultImageOS != "windows" || caps.Containerfile != "ignore" {
-		t.Errorf("capabilities = %+v", caps)
+		t.Errorf("guests = %q, capabilities = %+v", Command().Describe.Guests, caps)
 	}
 }
 

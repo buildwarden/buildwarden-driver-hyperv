@@ -21,8 +21,18 @@ var Version = "dev"
 // BugURL is where a problem with this driver is reported.
 const BugURL = "https://github.com/buildwarden/buildwarden-driver-hyperv/issues/new"
 
+// Instructions is the page describe gives for what the driver needs on the
+// host: this repository's page of the network service, whose install it says.
+const Instructions = "https://github.com/buildwarden/buildwarden-driver-hyperv/" +
+	"blob/main/docs/service.md"
+
 // imageOS is the one guest and image system of this driver.
 const imageOS = "windows"
+
+// guest is the one guest describe states. Its architecture is written out and
+// not the build's: the guest executor the driver embeds is built for amd64
+// alone (the Makefile's executor).
+const guest = "vm:" + imageOS + "/amd64"
 
 // Command is the hyperv driver's command over the kit
 // (specs/driver-contract/v1.md). The kit lists the commands whose function
@@ -31,8 +41,13 @@ func Command() *drivercmd.Driver {
 	return &drivercmd.Driver{
 		Describe: drivercmd.Describe{Name: "hyperv", Version: Version,
 			Vendor: "buildwarden", BugURL: BugURL,
-			Capabilities: drivercmd.Capabilities{VM: true, Keep: "running",
-				Exited: true, Containerfile: "ignore", GuestOS: []string{imageOS},
+			Guests: []string{guest},
+			// The service by the name install registers it under, from the
+			// protocol both sides share, so that the two cannot differ.
+			External: &drivercmd.External{Services: []string{protocol.ServiceName},
+				Instructions: Instructions},
+			Capabilities: drivercmd.Capabilities{Keep: "running",
+				Exited: true, Containerfile: "ignore",
 				ImageOS: []string{imageOS}, DefaultImageOS: imageOS,
 				RelayShapes: []string{relayEntry}},
 			Settings: Settings},

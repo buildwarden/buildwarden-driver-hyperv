@@ -24,6 +24,10 @@ The driver reads no environment variable. Everything it is told comes from
 | A prepared Windows base image | the driver's cache | `warden image prepare --driver hyperv`, once before the first build |
 | The account | a member of Hyper-V Administrators | add it, then sign out and in again |
 
+`warden` must be 0.7.0-dev.9 or later: an older one refuses the driver, whose
+`describe` states its host, its guest and the network service in fields it
+does not know. `make warden` builds one at the kit pin.
+
 The driver and the service are built from one commit of this repository. The
 files `hyperv-relay-boot.vhdx`, `hyperv-relay-boot.link-channel` and
 `hyperv-relay-boot.source`, which an earlier version of this driver read
