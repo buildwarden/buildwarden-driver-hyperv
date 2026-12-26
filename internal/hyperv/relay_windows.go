@@ -46,5 +46,21 @@ func openPipe(ctx context.Context, pipe string) (io.ReadCloser, error) {
 	if err != nil {
 		return nil, err
 	}
-	return conn, nil
+	return consolePipe{conn}, nil
+}
+
+// consolePipe is the client's end of a VM's serial port. Hyper-V disconnects
+// the pipe when the VM is off, which Windows gives a read as
+// ERROR_PIPE_NOT_CONNECTED; go-winio takes only ERROR_BROKEN_PIPE, a server
+// that closed its end, for the end of the data. Both are the console's end:
+// left an error, the first would say of every build that relay.log is not
+// whole.
+type consolePipe struct{ io.ReadCloser }
+
+func (p consolePipe) Read(b []byte) (int, error) {
+	n, err := p.ReadCloser.Read(b)
+	if errors.Is(err, windows.ERROR_PIPE_NOT_CONNECTED) {
+		err = io.EOF
+	}
+	return n, err
 }

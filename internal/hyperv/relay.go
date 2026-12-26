@@ -122,7 +122,8 @@ func (d *Driver) relaySize(c relayChoice, r *relaysource.Relay) (relaysource.VMS
 	}
 	size, err := relaysource.CheckVMSize(relaysource.VMSizeRequest{Driver: "hyperv",
 		Memory: c.memory, CPUs: c.cpus,
-		MaxMemory: &relaysource.VMLimit{Max: host.memoryMiB, By: "this host has"},
+		// Windows' figure may be odd, and the fix names it as a value to set.
+		MaxMemory: &relaysource.VMLimit{Max: host.memoryMiB &^ 1, By: "this host has"},
 		MaxCPUs:   &relaysource.VMLimit{Max: host.cpus, By: "this host has"},
 		Relay:     r})
 	switch {
@@ -131,8 +132,13 @@ func (d *Driver) relaySize(c relayChoice, r *relaysource.Relay) (relaysource.VMS
 	case size.MemoryMiB%2 == 0:
 		return size, nil
 	case c.memory.Set:
-		return relaysource.VMSize{}, driver.Fixable(
-			fmt.Sprintf("set it to %d or %d", size.MemoryMiB-1, size.MemoryMiB+1),
+		// The one above is within the host's even limit; the one below may be
+		// under the floor: the release's figure, or 1 before the relay was got.
+		fix := fmt.Sprintf("set it to %d or %d", size.MemoryMiB-1, size.MemoryMiB+1)
+		if size.MemoryMiB == 1 || r != nil && size.MemoryMiB == r.MemoryMiB {
+			fix = fmt.Sprintf("set it to %d", size.MemoryMiB+1)
+		}
+		return relaysource.VMSize{}, driver.Fixable(fix,
 			"%s: %d MiB is not a multiple of 2, which Hyper-V needs of a VM's memory",
 			c.memory.Where, size.MemoryMiB)
 	}

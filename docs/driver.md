@@ -399,9 +399,9 @@ fix.
 | Message | Fix |
 |---|---|
 | `<place>: <n> is below the floor of 1, the fewest CPUs a relay VM runs with`, `<place>: <n> is more than the <m> CPUs that this host has` | set `relay_cpus` from 1 to `<m>`, or remove it for the default |
-| `<place>: <n> is more than the <m> MiB that this host has` | set it to `<m>` or less |
+| `<place>: <n> is more than the <m> MiB that this host has` | set it to `<m>` or less, an even number; an odd MiB of the host's is left out of `<m>` |
 | `<place>: <n> MiB is below the floor of <m> MiB, which the relay release <version> from <source> states for hyperv-vm/v1` | set it to `<m>` or more, or remove it to use `<m>` |
-| `<place>: <n> MiB is not a multiple of 2, which Hyper-V needs of a VM's memory` | set it to `<n-1>` or `<n+1>` |
+| `<place>: <n> MiB is not a multiple of 2, which Hyper-V needs of a VM's memory` | set it to `<n-1>` or `<n+1>`; to `<n+1>` alone where `<n-1>` is below what the release states |
 | `the relay release <source> states <n> MiB for hyperv-vm/v1, which is not a multiple of 2, which Hyper-V needs of a VM's memory` | set `relay_memory_mb` to `<n+1>` |
 | the relay refuses a field of the claim it does not know | set `relay_source` to a newer relay release, or remove it to use this driver's default |
 | `<what> <dir> is redirected by Windows app virtualization to <place>, where Hyper-V cannot see it`, `<path> exists only in a Windows app-package copy (<place>), where Hyper-V cannot see it` | for the build's work directory: pass `--tmpdir` a folder outside `AppData`; for the cache: set `[driver.hyperv] cache_dir` to a folder outside `AppData` and prepare again, or use such a terminal |
