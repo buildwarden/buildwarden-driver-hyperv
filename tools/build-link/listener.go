@@ -14,6 +14,9 @@ import (
 // listeners through its relay: anything else they receive is a stray.
 const relaySidePath = "/build-link/relay-side"
 
+// listenerBody is what a listener answers.
+const listenerBody = "build-link listener"
+
 // Received is one connection or datagram a listener got.
 type Received struct {
 	When   time.Time `json:"when"`
@@ -94,8 +97,8 @@ func (l *Listeners) serveTCP(tl net.Listener) {
 				Local: c.LocalAddr().
 					String(),
 				Remote: c.RemoteAddr().String(), First: first})
-			_, _ = c.Write([]byte("HTTP/1.1 200 OK\r\nContent-Length: 19\r\n" +
-				"Connection: close\r\n\r\nbuild-link listener"))
+			_, _ = fmt.Fprintf(c, "HTTP/1.1 200 OK\r\nContent-Length: %d\r\n"+
+				"Connection: close\r\n\r\n%s", len(listenerBody), listenerBody)
 		}()
 	}
 }

@@ -15,7 +15,10 @@
     "image_os": [
       "windows"
     ],
-    "default_image_os": "windows"
+    "default_image_os": "windows",
+    "relay_shapes": [
+      "hyperv-vm/v1"
+    ]
   },
   "Settings": [
     {
@@ -47,6 +50,76 @@
         "run"
       ],
       "Usage": "least evaluation grace a prepared Windows image must still have"
+    },
+    {
+      "Name": "relay-source",
+      "Type": 1,
+      "Flag": "",
+      "Key": "",
+      "Common": "relay_source",
+      "Aliases": null,
+      "Env": "",
+      "Commands": [
+        "run",
+        "doctor"
+      ],
+      "Usage": "where the relay's release comes from, a path or an https URL (default https://github.com/buildwarden/buildwarden-relay/releases/download/v1.0.0-dev.1/)"
+    },
+    {
+      "Name": "relay-shapes",
+      "Type": 9,
+      "Flag": "",
+      "Key": "",
+      "Common": "relay_shapes",
+      "Aliases": null,
+      "Env": "",
+      "Commands": [
+        "run",
+        "doctor"
+      ],
+      "Usage": "what to take from the relay's release, in order (default [\"hyperv-vm/v1\"], the one entry this driver runs)"
+    },
+    {
+      "Name": "relay-verify",
+      "Type": 1,
+      "Flag": "",
+      "Key": "",
+      "Common": "relay_verify",
+      "Aliases": null,
+      "Env": "",
+      "Commands": [
+        "run",
+        "doctor"
+      ],
+      "Usage": "what to check of the relay's release: none (default), manifest or sha256:\u003chex\u003e"
+    },
+    {
+      "Name": "relay-memory",
+      "Type": 2,
+      "Flag": "",
+      "Key": "",
+      "Common": "relay_memory_mb",
+      "Aliases": null,
+      "Env": "",
+      "Commands": [
+        "run",
+        "doctor"
+      ],
+      "Usage": "the relay VM's memory in MiB, an even number up to this host's (default and least: what the relay's release states)"
+    },
+    {
+      "Name": "relay-cpus",
+      "Type": 2,
+      "Flag": "",
+      "Key": "",
+      "Common": "relay_cpus",
+      "Aliases": null,
+      "Env": "",
+      "Commands": [
+        "run",
+        "doctor"
+      ],
+      "Usage": "the relay VM's CPUs, from 1 to this host's (default 4, or half this host's, rounded up, whichever is lower)"
     },
     {
       "Name": "network",

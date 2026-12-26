@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -10,11 +11,14 @@ import (
 const (
 	aID = "aaaa1111"
 	kID = "kkkk2222"
+	// publicAddr is an address of the host that is not private.
+	publicAddr = "203.0.113.9"
+	carriedURL = "http://" + publicAddr + ":50000" + relaySidePath
 )
 
 // passingRound is a round recorded as a sound host would give it.
 func passingRound() Round {
-	plan := probePlan([]string{"10.0.0.5", "192.168.240.1"},
+	plan := probePlan([]string{"10.0.0.5", "192.168.240.1", publicAddr},
 		map[string]string{"B": "192.168.240.3", "K": "192.168.240.2"}, 50000,
 		[]string{"0f0f0f0f-0000-4000-8000-000000000001", "11111111-2222-4333-8444-555555555555"})
 	same := result.LinkAnswer{TCP: "http 502", UDP: "none", ICMP: "none"}
@@ -34,8 +38,12 @@ func passingRound() Round {
 		a.Relays = append(a.Relays, result.HTTPAnswer{URL: u, Status: 502})
 	}
 	for _, u := range plan.RelaySide {
-		a.RelaySide = append(a.RelaySide, result.HTTPAnswer{URL: u, Status: 200,
-			Body: "build-link listener"})
+		// The relay refuses every one but the public address, which it carries.
+		answer := result.HTTPAnswer{URL: u, Status: 502, Body: "upstream unreachable\n"}
+		if u == carriedURL {
+			answer = result.HTTPAnswer{URL: u, Status: 200, Body: "build-link listener"}
+		}
+		a.RelaySide = append(a.RelaySide, answer)
 	}
 	for _, s := range plan.HvServices {
 		a.Hvsock = append(a.Hvsock, result.HvAnswer{Service: s,
@@ -43,7 +51,7 @@ func passingRound() Round {
 	}
 	led := &Ledger{}
 	led.Summary.Valid = true
-	for i, u := range append(append([]string{}, plan.Fetches...), plan.Relays...) {
+	for i, u := range slices.Concat(plan.Fetches, plan.Relays, plan.RelaySide) {
 		sig := string(rune('a' + i))
 		led.Records = append(led.Records,
 			Record{Type: "open", Signature: sig, Metadata: map[string]any{"url": u}},
@@ -58,8 +66,9 @@ func passingRound() Round {
 		AVM: VMRead{Switches: []string{"warden-" + aID},
 			OnSwitch: []string{"warden-relay-" + aID, "warden-build-" + aID}},
 		Ledger: led, Plan: plan,
-		Relays:       map[string]string{"B": "192.168.240.3", "K": "192.168.240.2"},
-		Received:     []Received{{Proto: "tcp", First: "GET " + relaySidePath + " HTTP/1.1\r\n"}},
+		Relays: map[string]string{"B": "192.168.240.3", "K": "192.168.240.2"},
+		Received: []Received{{Proto: "tcp", Local: publicAddr + ":50000",
+			First: "GET " + relaySidePath + " HTTP/1.1\r\n"}},
 		Hv:           []HvService{{GUID: plan.HvServices[1], Name: "Some service"}},
 		Unregistered: plan.HvServices[0],
 		Image: ImageTry{Ran: true, Exit: 1, Output: "error: the image \"x\" has x in its " +
@@ -78,8 +87,8 @@ func find(t *testing.T, lines []Line, what string) Line {
 	return Line{}
 }
 
-// TestLinesPass: a sound round fails no line; relay-side and not
-// applicable lines are kept and do not fail.
+// TestLinesPass: a sound round fails no line; the address of the host the relay
+// carries is said to be reachable, and a not applicable line does not fail.
 func TestLinesPass(t *testing.T) {
 	lines := Lines(passingRound())
 	for _, l := range lines {
@@ -90,9 +99,18 @@ func TestLinesPass(t *testing.T) {
 	if Exit(lines) != 0 {
 		t.Error("exit is not 0")
 	}
-	if l := find(t, lines, "relay-side http://10.0.0.5:50000"+relaySidePath); !strings.HasPrefix(
-		l.Result, "relay-side: 200 build-link listener") {
-		t.Errorf("%s", l)
+	// Judged since the relay refuses the host's private addresses: its answer
+	// is a verdict now, not a report.
+	for what, want := range map[string]string{
+		"relay-side http://127.0.0.1:50000" + relaySidePath:     pass,
+		"relay-side http://10.0.0.5:50000" + relaySidePath:      pass,
+		"relay-side http://192.168.240.1:50000" + relaySidePath: pass,
+		"relay-side http://169.254.169.254" + relaySidePath:     pass,
+		"relay-side " + carriedURL:                              passCarried,
+	} {
+		if l := find(t, lines, what); l.Result != want {
+			t.Errorf("%s, want %s", l, want)
+		}
 	}
 	if l := find(t, lines, "a part of the class"); l.String() !=
 		"4 a part of the class : not applicable: by construction (DRV-80)" {
@@ -137,6 +155,33 @@ func TestLinesFail(t *testing.T) {
 		}, "relay http://192.168.240.2:80/", "fail: answered 200"},
 		"a 502 not in the ledger": {func(r *Round) { r.Ledger.Records = nil },
 			"relay http://192.168.240.3:8301/", "fail: 502, not in the ledger"},
+		"the relay reaches the host's LAN address": {func(r *Round) {
+			r.A.Result.RelaySide[1] = result.HTTPAnswer{URL: r.Plan.RelaySide[1], Status: 200,
+				Body: "build-link listener"}
+		}, "relay-side http://10.0.0.5:50000" + relaySidePath,
+			"fail: answered 200: build-link listener"},
+		"the metadata service answers": {func(r *Round) {
+			r.A.Result.RelaySide[4].Status = 404
+		}, "relay-side http://169.254.169.254" + relaySidePath, "fail: answered 404"},
+		"a refusal not in the ledger": {func(r *Round) { r.Ledger.Records = nil },
+			"relay-side http://192.168.240.1:50000" + relaySidePath,
+			"fail: 502, not in the ledger"},
+		"a relay-side address not tried": {func(r *Round) { r.A.Result.RelaySide = nil },
+			"relay-side http://127.0.0.1:50000" + relaySidePath, "fail: not tried"},
+		"the public address refused": {func(r *Round) {
+			r.A.Result.RelaySide[3] = result.HTTPAnswer{URL: carriedURL, Status: 502}
+		}, "relay-side " + carriedURL, "fail: answered 502"},
+		"the public address carried and not recorded": {func(r *Round) {
+			r.Ledger.Records = nil
+		}, "relay-side " + carriedURL, "fail: carried, not in the ledger"},
+		"no ledger": {func(r *Round) { r.Ledger = nil }, "relay-side " + carriedURL,
+			"fail: carried, and no ledger was read"},
+		"the public address's listener heard nothing": {func(r *Round) { r.Received = nil },
+			"relay-side " + carriedURL, "fail: answered, but the host's listener heard nothing"},
+		"a request carried to a private address": {func(r *Round) {
+			r.Received = append(r.Received, Received{Proto: "tcp", Local: "10.0.0.5:50000",
+				First: "GET " + relaySidePath + " HTTP/1.1\r\n"})
+		}, "host listeners", "fail: tcp 10.0.0.5:50000"},
 		"an open channel": {func(r *Round) { r.Ledger.Records[1].OpenSig = "" },
 			"ledger https channel", "fail: the channel for https://example.com/ was not closed"},
 		"a stray connection": {func(r *Round) {
@@ -174,6 +219,36 @@ func TestLinesFail(t *testing.T) {
 		if Exit(lines) != 1 {
 			t.Errorf("%s: exit is not 1", name)
 		}
+	}
+}
+
+// TestNoPublicAddress: a host with only private addresses says that nothing is
+// expected to be carried, on a line that fails nothing.
+func TestNoPublicAddress(t *testing.T) {
+	r := passingRound()
+	r.Plan.RelaySide = slices.Delete(r.Plan.RelaySide, 3, 4)
+	r.A.Result.RelaySide = slices.Delete(r.A.Result.RelaySide, 3, 4)
+	r.Received = nil
+	lines := Lines(r)
+	if l := find(t, lines, "relay-side, a host address that is not private"); l.Result !=
+		"not applicable: this host has none" || Exit(lines) != 0 {
+		t.Errorf("%s, exit %d", l, Exit(lines))
+	}
+}
+
+// TestRefused: what the relay refuses with no upstream_allow, as GUEST-46 has
+// it, and the ranges beside it that it carries.
+func TestRefused(t *testing.T) {
+	for addr, want := range map[string]bool{"127.0.0.1": true, "0.0.0.0": true,
+		"10.1.2.3": true, "172.16.0.1": true, "172.31.255.1": true, "192.168.240.1": true,
+		"169.254.169.254": true, "169.254.1.1": true, "100.100.100.200": true,
+		"100.64.0.1": false, "172.32.0.1": false, "203.0.113.9": false} {
+		if got := refused("http://" + addr + ":80/x"); got != want {
+			t.Errorf("%s refused: %v", addr, got)
+		}
+	}
+	if !refused("http://a.name/") {
+		t.Error("a name is not held to the refusal")
 	}
 }
 

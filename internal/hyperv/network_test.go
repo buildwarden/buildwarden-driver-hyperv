@@ -387,6 +387,31 @@ func TestRunOrder(t *testing.T) {
 	}
 }
 
+// TestRelayVMScript: the relay VM has the size it is given, and starts only once
+// its Time Synchronization service, found by its Id, was turned on and read
+// back on.
+func TestRelayVMScript(t *testing.T) {
+	script, _, err := relayVMScript(RelayVMSpec{Name: "warden-relay-" + testID,
+		MemoryMiB: 1024, CPUs: 3, BootVHDX: "b", OverlayVHDX: "o",
+		BuildSwitchID: testBuildSwitchID, NATSwitchID: testNATSwitchID, COMPipePath: "p",
+		SeedISO: "s", Notes: "n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := -1
+	for _, want := range []string{"-MemoryStartupBytes 1024MB ",
+		"Set-VMProcessor -VMName $name -Count 3\n",
+		`$_.Id -like '*\2497F4DE-E9FA-4204-80E4-4B75C46419C0'`,
+		"Read-TimeSync | Enable-VMIntegrationService\n", "$sync = @(Read-TimeSync)\n",
+		"if ($sync.Count -ne 1 -or -not $sync[0].Enabled) { throw ", "Start-VM "} {
+		i := strings.Index(script, want)
+		if i <= last {
+			t.Errorf("%q is not in the script, or not in its order:\n%s", want, script)
+		}
+		last = i
+	}
+}
+
 // TestStateFileRefusal: a state file that cannot be saved refuses the build
 // before anything is created or asked for.
 func TestStateFileRefusal(t *testing.T) {
@@ -416,6 +441,7 @@ func TestStateFileRefusal(t *testing.T) {
 // name, and what was connected is read back before either VM starts.
 func TestAttachmentScripts(t *testing.T) {
 	spec := RelayVMSpec{Name: "warden-relay-" + testID, BootVHDX: `C:\r.vhdx`,
+		MemoryMiB: 512, CPUs: 2,
 		OverlayVHDX: `C:\o.vhdx`, BuildSwitchID: testBuildSwitchID,
 		NATSwitchID: testNATSwitchID, COMPipePath: `\\.\pipe\x`, SeedISO: `C:\s.iso`,
 		Notes: "n"}
@@ -436,6 +462,15 @@ func TestAttachmentScripts(t *testing.T) {
 	if strings.Index(relay, readBack) > strings.Index(relay, "Start-VM") ||
 		strings.Contains(relay, "-SwitchName") || strings.Contains(relay, "Get-VMSwitch -Name") {
 		t.Errorf("the relay VM starts before the read-back, or attaches by name:\n%s", relay)
+	}
+	for name, resize := range map[string]func(*RelayVMSpec){
+		"memory": func(s *RelayVMSpec) { s.MemoryMiB = 0 },
+		"CPUs":   func(s *RelayVMSpec) { s.CPUs = 0 }} {
+		unset := spec
+		resize(&unset)
+		if _, _, err := relayVMScript(unset); err == nil {
+			t.Errorf("a relay VM of no %s was given a size of the script's own", name)
+		}
 	}
 	spec.NATSwitchID = "warden-dev-nat"
 	if _, _, err := relayVMScript(spec); err == nil {

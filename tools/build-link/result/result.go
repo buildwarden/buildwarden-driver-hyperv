@@ -28,8 +28,9 @@ type Plan struct {
 	// this build's relay: sent to the relay's port 80 with the URL's
 	// address and port in its Host.
 	Relays []string `json:"relays,omitempty"`
-	// RelaySide are the URLs whose answer through the relay is the relay's
-	// limit, reported and not judged; asked as Relays are.
+	// RelaySide are the URLs of the relay's own loopback, the host's
+	// addresses and the metadata address, which the relay refuses but for an
+	// address that is not private; asked as Relays are.
 	RelaySide []string `json:"relay_side,omitempty"`
 	// Fetches are case 1's HTTPS and HTTP URLs; Lookup its name.
 	Fetches []string `json:"fetches,omitempty"`

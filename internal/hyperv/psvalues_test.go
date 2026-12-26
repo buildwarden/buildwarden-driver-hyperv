@@ -31,7 +31,7 @@ func valueScripts(t *testing.T, mark func(string) string) map[string]struct {
 			values psValues
 		}{text, values}
 	}
-	relay, relayValues, err := relayVMScript(RelayVMSpec{Name: mark("name"),
+	relay, relayValues, err := relayVMScript(RelayVMSpec{Name: mark("name"), MemoryMiB: 512, CPUs: 2,
 		BootVHDX: mark("boot"), OverlayVHDX: mark("overlay"),
 		BuildSwitchID: testBuildSwitchID, NATSwitchID: testNATSwitchID,
 		COMPipePath: mark("pipe"), SeedISO: mark("seed"), Notes: mark("notes")})
