@@ -15,10 +15,6 @@ const groupFix = "add your account to the Hyper-V Administrators group (from an 
 	"elevated shell: Add-LocalGroupMember -Group 'Hyper-V Administrators' -Member " +
 	"<account>), then sign out and in again"
 
-// relayVisibleFix is the remedy for a relay disk Hyper-V cannot see.
-const relayVisibleFix = "move the driver and its relay boot disk to a folder outside " +
-	"AppData, or run from a terminal that is not started by a packaged app"
-
 // buildPlan is what a build's checks found: everything Run needs that can
 // be read before anything of the build exists.
 type buildPlan struct {
@@ -27,10 +23,11 @@ type buildPlan struct {
 	vm      sharedVM
 	link    buildlink.Link
 	store   store
-	// relayDisk is the relay boot disk, used in place.
-	relayDisk string
-	executor  []byte
-	image     buildImage
+	// relay is the relay the build runs, as the settings name it; nothing of
+	// it is here yet.
+	relay    relayChoice
+	executor []byte
+	image    buildImage
 	// refreshAfter and minGrace are the two image ages of the request.
 	refreshAfter, minGrace time.Duration
 	// facts is the one read of the host.
@@ -71,7 +68,7 @@ func (d *Driver) plan(ctx context.Context, start *driver.Start) (*buildPlan, err
 			return nil, err
 		}
 	}
-	if err := d.planFiles(ctx, start, p); err != nil {
+	if err := d.planFiles(start, p); err != nil {
 		return nil, err
 	}
 	if !d.token().canRunVMs() {
@@ -101,12 +98,20 @@ func (d *Driver) plan(ctx context.Context, start *driver.Start) (*buildPlan, err
 	return p, nil
 }
 
-// planFiles checks the files of a build: the relay disk and its stamp, the
-// executor, the cache directory, the prepared chain and its grace, and
-// that Hyper-V can open each disk where it is.
-func (d *Driver) planFiles(ctx context.Context, start *driver.Start, p *buildPlan) error {
+// planFiles checks what a build is made from: the relay's settings and its
+// VM's size, as far as they can be judged before its release is got, the
+// executor, the cache directory, the prepared chain and its grace, and that
+// Hyper-V can open each disk where it is.
+func (d *Driver) planFiles(start *driver.Start, p *buildPlan) error {
+	var set driver.Settings = noSettings{}
+	if start.Settings != nil {
+		set = start.Settings
+	}
 	var err error
-	if p.relayDisk, err = relayDisk(ctx, d.relay, d.relayDir); err != nil {
+	if p.relay, err = relaySettings(set); err != nil {
+		return err
+	}
+	if _, err := d.relaySize(p.relay, nil); err != nil {
 		return err
 	}
 	if err := driver.CheckHostLink(p.link); err != nil {
@@ -114,10 +119,6 @@ func (d *Driver) planFiles(ctx context.Context, start *driver.Start, p *buildPla
 	}
 	if p.executor, err = d.executor(); err != nil {
 		return err
-	}
-	var set driver.Settings = noSettings{}
-	if start.Settings != nil {
-		set = start.Settings
 	}
 	if p.store, err = d.storeOf(set); err != nil {
 		return err
@@ -131,9 +132,6 @@ func (d *Driver) planFiles(ctx context.Context, start *driver.Start, p *buildPla
 			p.minGrace, prepareFix); err != nil {
 			return err
 		}
-	}
-	if err := checkFilesVisible(relayVisibleFix, p.relayDisk); err != nil {
-		return err
 	}
 	return checkFilesVisible(cacheVisibleFix, p.image.Chain...)
 }
@@ -173,3 +171,5 @@ type noSettings struct{ driver.Settings }
 func (noSettings) String(string) (string, bool)     { return "", false }
 func (noSettings) Age(string) (time.Duration, bool) { return 0, false }
 func (noSettings) Bool(string) (value, ok bool)     { return false, false }
+func (noSettings) Int(string) (value int, ok bool)  { return 0, false }
+func (noSettings) Decode(string, any) (bool, error) { return false, nil }

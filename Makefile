@@ -1,12 +1,11 @@
 # The driver's and the service's builds. test and lint honour GOOS; every
-# target that writes a program fixes its own system: the driver, the service
-# and warden.exe are windows/amd64, the only ones there are, and the relay
-# program packed into the relay boot disk is linux/amd64.
+# target that writes a program fixes its own system, windows/amd64, the only
+# one there is of each.
 #
 # One pin: the version of github.com/buildwarden/buildwarden in go.mod. The
-# kit the driver imports, the guest executor it embeds, warden.exe, the
-# relay program and the conformance suite are all built from it, and only
-# pin-core moves it. A Go workspace is off, so a core clone beside this
+# kit the driver imports, the guest executor it embeds, warden.exe and the
+# conformance suite are all built from it, and only pin-core moves it. The
+# relay is not built here: the driver gets a buildwarden-relay release. A Go workspace is off, so a core clone beside this
 # checkout does not replace the pin; pass GOWORK=<file> on make's command
 # line to build against one.
 
@@ -33,9 +32,9 @@ CONFORMANCE = dist/driver-conformance.exe --driver $(DRIVER) \
 EXECUTOR := internal/hyperv/executor/warden-io-windows-amd64.exe
 WINDOWS := GOOS=windows GOARCH=amd64 CGO_ENABLED=0
 
-.PHONY: build executor driver service warden relay relay-disk relay-disk-check \
-	conformance conformance-static conformance-smoke conformance-qualification \
-	windows-host build-link pin-core test test-live lint
+.PHONY: build executor driver service warden conformance conformance-static \
+	conformance-smoke conformance-qualification windows-host build-link \
+	pin-core test test-live lint
 
 # dist/warden-driver-hyperv.exe and dist/warden-hyperv-service.exe.
 build: driver service
@@ -64,20 +63,6 @@ warden:
 		-ldflags "-X main.version=$$(go list -m -f '{{.Version}}' $(CORE))" \
 		-o dist/warden.exe $(CORE)/cmd/warden
 
-# The relay program the relay boot disk packs, from the pin's cmd/relay.
-relay:
-	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" \
-		-o tools/relay-disk/.cache/warden-relay $(CORE)/cmd/relay
-
-# The relay boot disk and its two stamps, in dist/ beside the driver
-# (tools/relay-disk/README.md). build does not make it: it needs Alpine's
-# packages and, on Windows, WSL.
-relay-disk:
-	sh tools/relay-disk/make-disk.sh
-
-relay-disk-check:
-	sh tools/relay-disk/make-disk.sh --check
-
 # The driver contract's conformance suite, from the pin. Each run target
 # fixes its flags; none builds the driver (make build comes first), and the
 # suite's exit is make's. The suite runs the driver, so the host is Windows.
@@ -104,7 +89,7 @@ conformance-qualification: windows-host conformance
 # configuration, the service's NAT, or BUILD_LINK_NETWORK's durable network.
 # Its evidence goes under BUILD_LINK_OUT, else
 # dist\build-link-evidence\<UTC time>. It runs dist/warden.exe (make warden)
-# with the driver and the relay disk beside it (make build, make relay-disk).
+# with the driver beside it (make build).
 # The program exits 0, 1 (a line failed) or 2 (it could not start), and make
 # names that exit when it is not 0.
 BUILD_LINK_OUT ?=

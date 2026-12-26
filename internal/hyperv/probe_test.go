@@ -163,14 +163,16 @@ func TestProbeBranches(t *testing.T) {
 			`the Hyper-V NAT "` + protocol.ServiceNAT + `" on this host ` +
 				"(100.127.0.0/16) overlaps the build link 100.127.255.252/30", "", 1},
 
-		{"no relay disk", func(d *Driver, _ *driver.Start) { d.relay = noRelay{} },
-			`the relay boot disk hyperv-relay-boot.vhdx is not beside the driver ` +
-				`(looked in C:\tools\warden)`,
-			"build it from this driver's source at " + Version +
-				" (buildwarden/buildwarden-driver-hyperv: " +
-				"tools/relay-disk/make-disk.sh, in Git Bash, needs WSL), then put " +
-				"hyperv-relay-boot.vhdx and hyperv-relay-boot.link-channel in " +
-				`C:\tools\warden`, 0},
+		{"a relay VM larger than the host", func(_ *Driver, s *driver.Start) {
+			set, _ := s.Settings.(settings)
+			set.m["relay-memory"] = "65538"
+		}, "warden.toml [driver] relay-memory: 65538 is more than the 65536 MiB that " +
+			"this host has", "set it to 65536 or less", 0},
+		{"a relay VM's memory Hyper-V does not take", func(_ *Driver, s *driver.Start) {
+			set, _ := s.Settings.(settings)
+			set.m["relay-memory"] = "513"
+		}, "warden.toml [driver] relay-memory: 513 MiB is not a multiple of 2, which " +
+			"Hyper-V needs of a VM's memory", "set it to 512 or 514", 0},
 		{"the stub executor", func(d *Driver, _ *driver.Start) { d.executor = executor.Bytes },
 			"this warden-driver-hyperv.exe was built without the guest executor",
 			"build it with 'make build' in this driver's source, which embeds " +

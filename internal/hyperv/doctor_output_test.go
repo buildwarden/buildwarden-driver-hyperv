@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -19,8 +20,8 @@ import (
 
 // TestDoctorOutput holds doctor's whole output, and whether it reports the
 // driver blocked, to a tracked file per state of the host
-// (testdata/doctor/<state>.txt; -update rewrites them). The directories of
-// a test run are written <relay> and <cache>, and every path with forward
+// (testdata/doctor/<state>.txt; -update rewrites them). The cache
+// directory of a test run is written <cache>, and every path with forward
 // slashes. Doctor creates nothing in any state.
 func TestDoctorOutput(t *testing.T) {
 	t.Setenv("LocalAppData", t.TempDir())
@@ -31,6 +32,8 @@ func TestDoctorOutput(t *testing.T) {
 	type host struct {
 		d     *Driver
 		cache string
+		// set is settings beside the cache directory.
+		set map[string]string
 	}
 	states := []struct {
 		name   string
@@ -61,12 +64,11 @@ func TestDoctorOutput(t *testing.T) {
 				return protocol.Response{Version: 4, OK: true}
 			}}
 		}},
-		{"relay-disk-missing", func(_ *testing.T, h *host) { h.d.relay = noRelay{} }},
-		{"relay-disk-no-stamp", func(t *testing.T, h *host) {
-			h.d.relay = diskSource{stampedDisk(t, ""), "bundled"}
+		{"relay-size-refused", func(_ *testing.T, h *host) {
+			h.set["relay-memory"] = "513"
 		}},
-		{"relay-disk-other-channel", func(t *testing.T, h *host) {
-			h.d.relay = diskSource{stampedDisk(t, "1"), "bundled"}
+		{"relay-size-set", func(_ *testing.T, h *host) {
+			h.set["relay-memory"], h.set["relay-cpus"] = "1024", "2"
 		}},
 		{"executor-stub", func(t *testing.T, h *host) {
 			if _, err := executor.Bytes(); err == nil {
@@ -90,9 +92,7 @@ func TestDoctorOutput(t *testing.T) {
 			d := testDriver(t)
 			d.now = func() time.Time { return now }
 			withPS(d).on("HYPERVISOR=", healthyHost)
-			disk := stampedDisk(t, "2")
-			d.relay = diskSource{disk, "bundled"}
-			h := &host{d: d, cache: t.TempDir()}
+			h := &host{d: d, cache: t.TempDir(), set: map[string]string{}}
 			s := store{dir: h.cache}
 			base := filepath.Join(h.cache, "base.vhdx")
 			layer := filepath.Join(h.cache, "layer.vhdx")
@@ -111,15 +111,11 @@ func TestDoctorOutput(t *testing.T) {
 				t.Fatal(err)
 			}
 			state.break_(t, h)
-			relayDir := filepath.Dir(disk)
-			if src, ok := h.d.relay.(diskSource); ok {
-				relayDir = filepath.Dir(src.path)
-			}
 			before := tree(t, h.cache)
 
 			var out bytes.Buffer
-			req := &drivercmd.DoctorRequest{Settings: settings{m: map[string]string{
-				"cache-dir": h.cache}}}
+			h.set["cache-dir"] = h.cache
+			req := &drivercmd.DoctorRequest{Settings: settings{m: h.set}}
 			req.Stdout = &out
 			blocked, err := h.d.Doctor(context.Background(), req)
 			if err != nil {
@@ -129,7 +125,9 @@ func TestDoctorOutput(t *testing.T) {
 				t.Errorf("doctor changed the cache directory:\n%s\nwas:\n%s", after, before)
 			}
 			got := strings.ReplaceAll(out.String(), h.cache, "<cache>")
-			got = strings.ReplaceAll(got, relayDir, "<relay>")
+			// The default number of CPUs is this machine's to decide.
+			got = regexp.MustCompile(`check none, [1-4] CPUs, the`).
+				ReplaceAllString(got, "check none, <n> CPUs, the")
 			got = strings.ReplaceAll(got, `\`, "/")
 			got += fmt.Sprintf("blocked: %v\n", blocked)
 			path := filepath.Join("testdata", "doctor", state.name+".txt")

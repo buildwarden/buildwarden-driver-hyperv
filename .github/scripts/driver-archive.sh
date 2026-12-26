@@ -5,8 +5,8 @@
 #                                                              docs/driver.md
 #   warden-driver-hyperv_<version>_windows_amd64.zip.sha256   its checksum
 # The binary is the one `make driver` builds, with the guest executor
-# embedded and the version set at link time. The archive holds no relay
-# boot disk and no network service: it cannot run a build alone. CI's
+# embedded and the version set at link time. The archive holds no network
+# service, which a build needs, and no relay, which the driver downloads. CI's
 # release-build job runs it; it publishes nothing.
 set -eu
 

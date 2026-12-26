@@ -14,6 +14,7 @@ import (
 
 	"github.com/buildwarden/buildwarden/driver"
 	"github.com/buildwarden/buildwarden/driver/drivercmd"
+	"github.com/buildwarden/buildwarden/driver/relaysource"
 	"github.com/buildwarden/buildwarden/relaycfg"
 
 	"github.com/buildwarden/buildwarden-driver-hyperv/internal/service/protocol"
@@ -60,6 +61,10 @@ type build struct {
 	// result being known, cut by the context or by its limit: teardown
 	// then owes the settle and the second read.
 	uncertain bool
+	// console is the relay VM's console, nil before its start, and relayUp
+	// is set once the VM was started.
+	console *relayConsole
+	relayUp bool
 	// untouched is set when ensure_network failed in a way the service
 	// guarantees touched nothing, before any VM: teardown then has only
 	// the work directory to remove, and sends nothing.
@@ -73,6 +78,9 @@ type build struct {
 func (b *build) relayVM() string { return relayVMPrefix + b.id }
 func (b *build) buildVM() string { return buildVMPrefix + b.id }
 
+// relayPipe is the host's end of the relay VM's serial port.
+func (b *build) relayPipe() string { return `\\.\pipe\` + b.relayVM() }
+
 // creating records the result of a start that creates a VM.
 func (b *build) creating(ctx context.Context, err error) error {
 	if err != nil && (ctx.Err() != nil || errors.Is(err, errPSLimit)) {
@@ -82,7 +90,7 @@ func (b *build) creating(ctx context.Context, err error) error {
 }
 
 // Run runs one build: the probe's checks, the state file, the build's host
-// lock, the disks and seeds, the network from the service, the relay VM,
+// lock, the relay's release, the seeds, the network from the service, the relay VM,
 // the claim, the build VM, and the wait; then the teardown, whose results
 // are read. kept lists what --keep-vms left.
 func (d *Driver) Run(ctx context.Context, start *driver.Start,
@@ -119,6 +127,10 @@ func (d *Driver) Run(ctx context.Context, start *driver.Start,
 
 	runErr := d.runBuild(ctx, b, host)
 	kept, downErr := d.teardown(b)
+	if b.console != nil {
+		// Not before: until the relay VM is off, its console is written.
+		b.console.close(b.relayUp, !start.Keep, b.stderr)
+	}
 	if b.ensureErr != nil {
 		runErr = b.ensureErr
 	}
@@ -144,6 +156,10 @@ func (d *Driver) runBuild(ctx context.Context, b *build, host driver.Host) error
 		"pass --tmpdir a folder outside AppData"); err != nil {
 		return err
 	}
+	relayDisk, relaySize, err := d.fetchRelay(ctx, p.relay, b.workDir, b.stderr)
+	if err != nil {
+		return err
+	}
 	seedISO, err := d.buildSeed(ctx, b.workDir, p.executor, p.link)
 	if err != nil {
 		return fmt.Errorf("the build's seed: %w", err)
@@ -163,18 +179,22 @@ func (d *Driver) runBuild(ctx context.Context, b *build, host driver.Host) error
 		}
 		return err
 	}
-	relayIP, err := d.startRelay(ctx, b, nw)
+	relayIP, err := d.startRelay(ctx, b, nw, relayDisk, relaySize)
 	if err != nil {
 		return err
 	}
+	stopWatch := watchVM(ctx, d.prov, b.relayVM(), host, driver.ExitedRelay,
+		func() string { return b.console.stopped(b.relayVM()) })
 	claim := net.JoinHostPort(relayIP.String(), strconv.Itoa(relaycfg.DefaultPort))
-	if err := host.ClaimRelay(ctx, driver.RelayStarted{
+	err = host.ClaimRelay(ctx, driver.RelayStarted{
 		Claim: driver.ClaimEndpoint{Network: driver.ClaimTCP, Address: claim},
 		ClaimValues: driver.ClaimValues{Environment: env, BuildLink: p.link.Claim(),
 			UpstreamDNS: driver.UpstreamDNS(nw.dns)},
 		GuestOS:     imageOS,
-		OldRelayFix: relayDiskFix(d.relayDir),
-	}); err != nil {
+		OldRelayFix: oldRelayFix,
+	})
+	stopWatch()
+	if err != nil {
 		return fmt.Errorf("relay VM %s at %s: %w", b.relayVM(), relayIP, err)
 	}
 	return d.runGuest(ctx, b, host, nw, seedISO)
@@ -190,8 +210,10 @@ type network struct {
 }
 
 // startRelay allocates the relay's address under the host's network lock
-// and creates and starts the relay VM in one start.
-func (d *Driver) startRelay(ctx context.Context, b *build, nw network) (netip.Addr, error) {
+// and creates and starts the relay VM in one start, its console read from
+// before it.
+func (d *Driver) startRelay(ctx context.Context, b *build, nw network, disk string,
+	size relaysource.VMSize) (netip.Addr, error) {
 	unlock, err := driver.HostLock(networkLock)
 	if err != nil {
 		return netip.Addr{}, err
@@ -212,16 +234,22 @@ func (d *Driver) startRelay(ctx context.Context, b *build, nw network) (netip.Ad
 	if err := d.makeISO(ctx, seedDir, iso, RelaySeedLabel); err != nil {
 		return netip.Addr{}, fmt.Errorf("the relay's seed: %w", err)
 	}
+	if b.console, err = d.readRelayConsole(b); err != nil {
+		return netip.Addr{}, err
+	}
 	err = b.creating(ctx, d.prov.CreateRelayVM(ctx, RelayVMSpec{
 		Name:          b.relayVM(),
-		BootVHDX:      b.plan.relayDisk,
+		MemoryMiB:     size.MemoryMiB,
+		CPUs:          size.CPUs,
+		BootVHDX:      disk,
 		OverlayVHDX:   filepath.Join(b.workDir, "relay.vhdx"),
 		BuildSwitchID: nw.buildSwitchID,
 		NATSwitchID:   nw.natSwitchID,
-		COMPipePath:   `\\.\pipe\` + b.relayVM(),
+		COMPipePath:   b.relayPipe(),
 		SeedISO:       iso,
 		Notes:         relayNotes(alloc.IP, alloc.BuildSwitch),
 	}))
+	b.relayUp = err == nil
 	return alloc.IP, err
 }
 
@@ -265,19 +293,11 @@ func (d *Driver) runGuest(ctx context.Context, b *build, host driver.Host, nw ne
 	if err := host.Started(); err != nil {
 		return err
 	}
-	watchCtx, stopWatch := context.WithCancel(ctx)
-	watched := make(chan struct{})
-	go func() {
-		defer close(watched)
-		watchBuildVM(watchCtx, d.prov, vm, host, fmt.Sprintf(
-			"build VM %q powered off without reporting an exit code; see %s for "+
-				"the last thing the guest printed", vm,
-			filepath.Join(b.start.DiagnosticsDir, "build-output.log")))
-	}()
-	defer func() {
-		stopWatch()
-		<-watched
-	}()
+	defer watchVM(ctx, d.prov, vm, host, driver.ExitedBuild, func() string {
+		return fmt.Sprintf("build VM %q powered off without reporting an exit code; "+
+			"see %s for the last thing the guest printed", vm,
+			filepath.Join(b.start.DiagnosticsDir, "build-output.log"))
+	})()
 	host.Wait(ctx)
 	return nil
 }
@@ -298,24 +318,40 @@ func checkHostChannels(ctx context.Context, prov Provisioner, vm string) error {
 	return nil
 }
 
-// vmPoll is how often the build VM's state is read while the build runs.
+// vmPoll is how often a VM's state is read: the relay VM's until its claim,
+// the build VM's while the build runs.
 var vmPoll = 3 * time.Second
 
-// watchBuildVM reports the build VM as exited when it is read off or gone.
-func watchBuildVM(ctx context.Context, prov Provisioner, vm string, host driver.Host,
-	detail string) {
-	for {
-		select {
-		case <-ctx.Done():
+// watchVM reports a VM as exited, once, when it is read off or gone, with
+// what detail then says. The returned stop ends the watch; nothing is
+// reported after it returned.
+func watchVM(ctx context.Context, prov Provisioner, vm string, host driver.Host,
+	which driver.ExitedPart, detail func() string) (stop func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(vmPoll):
+			}
+			state, err := prov.VMState(ctx, vm)
+			if err != nil || (state != "Off" && state != "") {
+				continue
+			}
+			text := detail()
+			// A VM that was claimed, or whose wait ended, while it was read.
+			if ctx.Err() == nil {
+				host.Exited(which, text)
+			}
 			return
-		case <-time.After(vmPoll):
 		}
-		state, err := prov.VMState(ctx, vm)
-		if err != nil || (state != "Off" && state != "") {
-			continue
-		}
-		host.Exited(driver.ExitedBuild, detail)
-		return
+	}()
+	return func() {
+		cancel()
+		<-ended
 	}
 }
 

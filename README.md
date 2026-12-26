@@ -9,8 +9,8 @@ What it holds:
 - **The driver**, `warden-driver-hyperv.exe`: a binary that speaks
   BuildWarden's driver contract, version 1. `warden` finds it beside itself
   or on `PATH` and runs a build in a Hyper-V VM behind a relay VM.
-  - Commands, settings, messages and their fixes, the files it needs beside
-    it: [`docs/driver.md`](docs/driver.md).
+  - Commands, settings, messages and their fixes, what a host needs:
+    [`docs/driver.md`](docs/driver.md).
 - **The Hyper-V network service**, `warden-hyperv-service.exe`: a small
   Windows service that makes and removes a build's network for members of
   the Hyper-V Administrators group, so that builds need no elevation. It is
@@ -25,6 +25,8 @@ The driver is built against one version of
 [buildwarden/buildwarden](https://github.com/buildwarden/buildwarden), the
 one `go.mod` names: the kit it links, the guest executor it embeds, and the
 `warden` and conformance suite the Makefile builds all come from that pin.
+The relay is not built here: the driver downloads a release of
+[buildwarden/buildwarden-relay](https://github.com/buildwarden/buildwarden-relay).
 
 ## Building
 
@@ -34,11 +36,7 @@ Go, at the version `go.mod` names. From any system:
 make build        # dist/warden-driver-hyperv.exe and
                   # dist/warden-hyperv-service.exe, windows/amd64, without cgo
 make warden       # dist/warden.exe, from the pin
-make relay        # tools/relay-disk/.cache/warden-relay, the relay program
-                  # the relay boot disk packs, from the pin
 make conformance  # dist/driver-conformance.exe, from the pin
-make relay-disk   # dist/hyperv-relay-boot.vhdx and its stamps
-                  # (tools/relay-disk/README.md)
 make test         # go test ./...
 make lint         # gofmt, go vet, golangci-lint, the module checks; once
                   # more with GOOS=windows

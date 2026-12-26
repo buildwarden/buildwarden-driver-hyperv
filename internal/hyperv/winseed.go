@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/buildwarden/buildwarden/driver"
 	"github.com/buildwarden/buildwarden/driver/buildlink"
@@ -43,8 +44,10 @@ func withISOLock(lock func(string) (func(), error), makeISO func() error) error 
 
 // stageSeedDir writes the per-build seed into <workDir>/seed: the guest
 // executor, whose bytes the driver carries, as warden-io.exe, and
-// warden-run.ps1 for the build link.
-func stageSeedDir(workDir string, executor []byte, link buildlink.Link) (string, error) {
+// warden-run.ps1 for the build link, which first corrects the guest's clock.
+// now is the host's time, in the host's zone.
+func stageSeedDir(workDir string, executor []byte, link buildlink.Link,
+	now time.Time) (string, error) {
 	seedDir := filepath.Join(workDir, "seed")
 	if err := os.MkdirAll(seedDir, 0o755); err != nil {
 		return "", fmt.Errorf("seed dir: %w", err)
@@ -54,17 +57,31 @@ func stageSeedDir(workDir string, executor []byte, link buildlink.Link) (string,
 		return "", fmt.Errorf("stage warden-io.exe: %w", err)
 	}
 	if err := os.WriteFile(filepath.Join(seedDir, "warden-run.ps1"),
-		[]byte(winguest.WardenRunPS1(link)), 0o644); err != nil {
+		[]byte(guestClockPS1(now)+winguest.WardenRunPS1(link)), 0o644); err != nil {
 		return "", fmt.Errorf("write warden-run.ps1: %w", err)
 	}
 	return seedDir, nil
+}
+
+// guestClockPS1 is warden-run.ps1's first line. Hyper-V sets the build VM's
+// firmware clock to the host's local time, the guest reads it as local time in
+// its own zone, and the VM's integration services, which would correct it, are
+// off. So the guest's clock is wrong by the difference of the two zones'
+// offsets from UTC, and the line moves it by that, before the executor opens a
+// connection. The guest's offset is read there: the prepared image is in UTC,
+// an --image disk may not be.
+func guestClockPS1(now time.Time) string {
+	_, east := now.Zone()
+	return fmt.Sprintf("Set-Date -Date (Get-Date).AddSeconds("+
+		"[TimeZoneInfo]::Local.GetUtcOffset((Get-Date)).TotalSeconds - (%d)) | "+
+		"Out-Null\n", east)
 }
 
 // buildSeed assembles the seed ISO the build VM boots with: the WARDEN
 // volume the prepared image's warden-run task looks for.
 func (d *Driver) buildSeed(ctx context.Context, workDir string, executor []byte,
 	link buildlink.Link) (seedISO string, err error) {
-	seedDir, err := stageSeedDir(workDir, executor, link)
+	seedDir, err := stageSeedDir(workDir, executor, link, d.now())
 	if err != nil {
 		return "", err
 	}

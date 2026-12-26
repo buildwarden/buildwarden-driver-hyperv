@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/buildwarden/buildwarden/driver"
 	"github.com/buildwarden/buildwarden/ledger"
@@ -29,7 +30,8 @@ func fetchPinnedEval(t *testing.T, body []byte) (path, url string) {
 // stageTestSeed stages a real build-guest seed plus build script in workDir.
 func stageTestSeed(t *testing.T, workDir string) (seed, script string) {
 	t.Helper()
-	seed, err := stageSeedDir(workDir, []byte("executor"), buildlink.Default())
+	seed, err := stageSeedDir(workDir, []byte("executor"), buildlink.Default(),
+		time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -297,12 +297,15 @@ func TestDescribeVersion(t *testing.T) {
 	}
 }
 
-// TestOldNames: the old names are exactly the five the orchestrator reads.
+// TestOldNames: the old names are exactly the five the orchestrator reads, and
+// the common keys the image's two and the relay's five, which have no old name.
 func TestOldNames(t *testing.T) {
 	var old []string
+	common := []string{"image_refresh_after", "image_min_grace", "relay_source",
+		"relay_shapes", "relay_verify", "relay_memory_mb", "relay_cpus"}
 	for _, s := range Settings {
 		old = append(old, s.Aliases...)
-		if s.Common != "" && s.Common != "image_refresh_after" && s.Common != "image_min_grace" {
+		if s.Common != "" && !slices.Contains(common, s.Common) {
 			t.Errorf("setting %s reads the common key %s", s.Name, s.Common)
 		}
 	}
@@ -349,7 +352,8 @@ func TestProvisionerStarts(t *testing.T) {
 		scripts = append(scripts, script)
 		return "DONE\n", nil
 	}}
-	relay := RelayVMSpec{Name: "warden-relay-" + testID, BootVHDX: "b", OverlayVHDX: "o",
+	relay := RelayVMSpec{Name: "warden-relay-" + testID,
+		MemoryMiB: 512, CPUs: 2, BootVHDX: "b", OverlayVHDX: "o",
 		BuildSwitchID: testBuildSwitchID, NATSwitchID: testNATSwitchID, COMPipePath: "p",
 		SeedISO: "s", Notes: "n"}
 	calls := map[string]func() error{
@@ -397,7 +401,8 @@ func TestProvisionerStarts(t *testing.T) {
 // is given as the guest executor.
 func TestSeedCarriesExecutorBytes(t *testing.T) {
 	given := []byte("MZ\x00\x01 the executor, as given \xff")
-	seedDir, err := stageSeedDir(t.TempDir(), given, mustLink(t, "100.127.255.252/30"))
+	seedDir, err := stageSeedDir(t.TempDir(), given, mustLink(t, "100.127.255.252/30"),
+		time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

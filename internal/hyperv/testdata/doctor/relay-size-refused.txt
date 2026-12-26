@@ -6,8 +6,8 @@ Token read ........................... limited
 Hyper-V Administrators ............... yes (covers: New-VM, Start-VM, Remove-VM, adapters, VHDX)
 Full Administrator ................... no  (needed for: warden setup only)
 Network service ...................... BuildWardenHyperVService answering, protocol 3, version v1.2.3
-Relay boot disk ...................... BLOCKED: not beside the driver (C:/tools/warden)
-    -> build it from this driver's source at dev (buildwarden/buildwarden-driver-hyperv: tools/relay-disk/make-disk.sh, in Git Bash, needs WSL), then put hyperv-relay-boot.vhdx and hyperv-relay-boot.link-channel in C:/tools/warden
+Relay ................................ BLOCKED: warden.toml [driver] relay-memory: 513 MiB is not a multiple of 2, which Hyper-V needs of a VM's memory
+    -> set it to 512 or 514
 Guest executor ....................... embedded, buildwarden 
 Image cache .......................... <cache> ([driver.hyperv] cache_dir)
 Prepared base ........................ layer.vhdx, 2h old, evaluation grace ends 2026-12-26 10:00Z (9.9d left)
@@ -15,5 +15,5 @@ VM lifecycle ......................... OK (by Hyper-V Administrators)
 Build network ........................ no durable network configured: none yet; the first build's request makes it on 192.168.240.0/20
 Relay resolvers ...................... 9.9.9.9 (from interface Ethernet (the IPv4 default route's))
 
-Not ready: the relay boot disk hyperv-relay-boot.vhdx is not beside the driver (looked in C:/tools/warden)
+Not ready: warden.toml [driver] relay-memory: 513 MiB is not a multiple of 2, which Hyper-V needs of a VM's memory
 blocked: true

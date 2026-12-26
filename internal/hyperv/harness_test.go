@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -186,16 +189,24 @@ func answering(req protocol.Request) protocol.Response {
 	return resp
 }
 
-// noRelay is a relay source with no disk.
-type noRelay struct{}
-
-func (noRelay) Relay(context.Context) (*relaysource.Relay, error) {
-	return nil, relaysource.ErrNotFound
+// theRelease is a relay release that states its VM's memory, whose disk goes
+// into the build's directory as relaysource.Get puts it there.
+func theRelease(memoryMiB int) func(context.Context, relaysource.Request) (*relaysource.Relay,
+	error) {
+	return func(_ context.Context, q relaysource.Request) (*relaysource.Relay, error) {
+		disk := filepath.Join(q.Dir, "relay-disk")
+		if err := os.WriteFile(disk, []byte("the relay's disk"), 0o644); err != nil {
+			return nil, err
+		}
+		return &relaysource.Relay{Origin: q.Source, Version: "9", Entry: relayEntry,
+			MemoryMiB: memoryMiB, Files: map[relaysource.RelayRole]relaysource.RelayFile{
+				relaysource.RelayDisk: {Path: disk}}}, nil
+	}
 }
 
 // testDriver is a Driver on a host that plays along: a member of Hyper-V
-// Administrators, a service that answers, no PowerShell rule, no relay
-// disk, a fixed executor, and no settle.
+// Administrators, a service that answers, no PowerShell rule, a relay
+// release, a silent console, a fixed executor, and no settle.
 func testDriver(t *testing.T) *Driver {
 	t.Helper()
 	ps := &fakePS{}
@@ -208,10 +219,13 @@ func testDriver(t *testing.T) *Driver {
 			},
 			end: func(process, time.Duration) (bool, error) { return false, nil },
 		},
-		link:         &fakeService{answer: answering, pid: 7},
-		token:        func() tokenInfo { return tokenInfo{HyperVAdmin: true, Scope: "limited"} },
-		relay:        noRelay{},
-		relayDir:     `C:\tools\warden`,
+		link:     &fakeService{answer: answering, pid: 7},
+		token:    func() tokenInfo { return tokenInfo{HyperVAdmin: true, Scope: "limited"} },
+		getRelay: theRelease(512),
+		limits:   func() (hostLimits, error) { return hostLimits{cpus: 32, memoryMiB: 65536}, nil },
+		openConsole: func(context.Context, string) (io.ReadCloser, error) {
+			return io.NopCloser(strings.NewReader("")), nil
+		},
 		executor:     func() ([]byte, error) { return []byte("executor"), nil },
 		userCacheDir: func() (string, error) { return t.TempDir(), nil },
 		now:          time.Now,

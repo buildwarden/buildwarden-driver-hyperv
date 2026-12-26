@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/buildwarden/buildwarden/driver"
 	"github.com/buildwarden/buildwarden/driver/drivercmd"
@@ -97,14 +98,10 @@ func (d *Driver) Doctor(ctx context.Context, req *drivercmd.DoctorRequest) (bool
 			"setup once and configure the durable network", state)
 	}
 
-	if disk, err := relayDisk(ctx, d.relay, d.relayDir); errors.Is(err, errRelayMissing) {
-		r.row("Relay boot disk", "BLOCKED: not beside the driver (%s)", d.relayDir)
-		fmt.Fprintf(r.w, "    -> %s\n", relayDiskFix(d.relayDir))
-		r.block(err.Error())
-	} else if err != nil {
-		r.blocked("Relay boot disk", err)
+	if relay, err := d.relayRow(set); err != nil {
+		r.blocked("Relay", err)
 	} else {
-		r.row("Relay boot disk", "%s (link channel %d)", disk, relayBootChannel)
+		r.row("Relay", "%s", relay)
 	}
 	if _, err := d.executor(); err != nil {
 		r.blocked("Guest executor", err)
@@ -129,6 +126,27 @@ func (d *Driver) Doctor(ctx context.Context, req *drivercmd.DoctorRequest) (bool
 		fmt.Fprintf(r.w, "\nNot ready: %s\n", r.reason)
 	}
 	return r.reason != "", nil
+}
+
+// relayRow is the relay a build would run and the size of its VM. It downloads
+// nothing, so a release's own memory is not known here.
+func (d *Driver) relayRow(set driver.Settings) (string, error) {
+	relay, err := relaySettings(set)
+	if err != nil {
+		return "", err
+	}
+	size, err := d.relaySize(relay, nil)
+	if err != nil {
+		return "", err
+	}
+	memory := "the release's memory"
+	if relay.memory.Set {
+		memory = fmt.Sprintf("%d MiB", size.MemoryMiB)
+	}
+	return fmt.Sprintf("%s from %s (%s), check %s, %d CPUs, %s",
+		strings.Join(relay.shapes.Entries, ", "), relay.source, relay.where,
+		relay.checkText(),
+		size.CPUs, memory), nil
 }
 
 // platformRows are the hypervisor, the Hyper-V feature and the token.

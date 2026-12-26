@@ -24,8 +24,10 @@ func TestProbePlan(t *testing.T) {
 		p.Relays[7] != "http://1.1.1.2:8301/" {
 		t.Errorf("relays %v", p.Relays)
 	}
-	if p.RelaySide[0] != "http://10.0.0.5:4242"+relaySidePath || p.Reference != "192.0.2.1" {
-		t.Errorf("relay-side %v", p.RelaySide)
+	if got := strings.Join(p.RelaySide, " "); got != "http://127.0.0.1:4242"+relaySidePath+
+		" http://10.0.0.5:4242"+relaySidePath+" http://169.254.169.254"+relaySidePath ||
+		p.Reference != "192.0.2.1" {
+		t.Errorf("relay-side %s", got)
 	}
 	if p.LinkPort != 4242 {
 		t.Errorf("the link's tries aim at %d, not the listeners' port", p.LinkPort)
@@ -98,8 +100,10 @@ func TestListeners(t *testing.T) {
 	if len(got) != 2 || !strings.Contains(string(buf[:n]), "build-link listener") {
 		t.Fatalf("got %v, answered %q", got, buf[:n])
 	}
+	// Both are strays: the datagram has no request of the probe's, and the
+	// connection came to an address no relay may carry a request to.
 	if l := case2Listeners(Round{Received: got}); !strings.Contains(l.Result, "udp") ||
-		strings.Contains(l.Result, "tcp") {
+		!strings.Contains(l.Result, "tcp") {
 		t.Errorf("%s", l)
 	}
 }

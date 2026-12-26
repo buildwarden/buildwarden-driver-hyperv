@@ -79,10 +79,13 @@ type VMSpec struct {
 
 // RelayVMSpec describes a build's relay VM.
 type RelayVMSpec struct {
-	Name     string
-	MemoryMB int // default 512
-	CPUs     int // default 2
-	// BootVHDX is the relay boot disk, the read-only parent of OverlayVHDX.
+	Name string
+	// MemoryMiB and CPUs are the VM's size, both required: the caller has
+	// them from relayChoice.size.
+	MemoryMiB int
+	CPUs      int
+	// BootVHDX is the relay release's disk, the read-only parent of
+	// OverlayVHDX.
 	BootVHDX    string
 	OverlayVHDX string
 	// BuildSwitchID and NATSwitchID are the Ids the service read back: the
@@ -125,27 +128,29 @@ func vmsNamed(ref string) string {
 	return "@(Get-VM | Where-Object Name -eq " + ref + ")"
 }
 
+// timeSyncService ends the Id of a VM's Time Synchronization integration
+// service. The service is found by it, since its name is in the host's
+// language.
+const timeSyncService = "2497F4DE-E9FA-4204-80E4-4B75C46419C0"
+
 // relayVMScript is the relay VM's one start. The VM boots a differencing
-// overlay off the relay boot disk with Secure Boot off, since the disk's
+// overlay off the relay release's disk with Secure Boot off, since the disk's
 // UKI carries no Microsoft signature. Its two adapters are connected by
 // switch Id, never by name, and each adapter's switch Id is read back
-// before the VM starts: a mismatch stops the script.
+// before the VM starts: a mismatch stops the script. So does a Time
+// Synchronization service that does not read back on: the relay judges
+// certificates by the clock it sets (HYPERVVM-10).
 func relayVMScript(spec RelayVMSpec) (string, psValues, error) {
 	switch {
 	case spec.Name == "" || spec.BootVHDX == "" || spec.OverlayVHDX == "" ||
 		spec.COMPipePath == "" || spec.SeedISO == "" || spec.Notes == "":
 		return "", nil, fmt.Errorf("relay VM %q: an empty field in its description",
 			spec.Name)
+	case spec.MemoryMiB < 1 || spec.CPUs < 1:
+		return "", nil, fmt.Errorf("relay VM %q: no size in its description", spec.Name)
 	case !protocol.ValidSwitchID(spec.BuildSwitchID) ||
 		!protocol.ValidSwitchID(spec.NATSwitchID):
 		return "", nil, fmt.Errorf("relay VM %q: a switch Id that is not one", spec.Name)
-	}
-	mem, cpus := spec.MemoryMB, spec.CPUs
-	if mem == 0 {
-		mem = 512
-	}
-	if cpus == 0 {
-		cpus = 2
 	}
 	var v psValues
 	var b strings.Builder
@@ -158,10 +163,10 @@ func relayVMScript(spec RelayVMSpec) (string, psValues, error) {
 	fmt.Fprintf(&b, "New-VHD -Path $overlay -ParentPath %s -Differencing | Out-Null\n",
 		v.add(spec.BootVHDX))
 	fmt.Fprintf(&b, "New-VM -Name $name -Generation 2 -MemoryStartupBytes %dMB "+
-		"-VHDPath $overlay | Out-Null\n", mem)
+		"-VHDPath $overlay | Out-Null\n", spec.MemoryMiB)
 	b.WriteString("Set-VM -Name $name -AutomaticCheckpointsEnabled $false " +
 		"-CheckpointType Disabled\n")
-	fmt.Fprintf(&b, "Set-VMProcessor -VMName $name -Count %d\n", cpus)
+	fmt.Fprintf(&b, "Set-VMProcessor -VMName $name -Count %d\n", spec.CPUs)
 	// The adapter New-VM added is the build link; the second is the upstream.
 	b.WriteString("$first = @(Get-VMNetworkAdapter -VMName $name)[0]\n")
 	b.WriteString("Connect-VMNetworkAdapter -VMNetworkAdapter $first -VMSwitch $build[0]\n")
@@ -179,6 +184,12 @@ func relayVMScript(spec RelayVMSpec) (string, psValues, error) {
 		v.add(spec.COMPipePath))
 	fmt.Fprintf(&b, "Add-VMDvdDrive -VMName $name -Path %s\n", v.add(spec.SeedISO))
 	fmt.Fprintf(&b, "Set-VM -Name $name -Notes %s\n", v.add(spec.Notes))
+	fmt.Fprintf(&b, "function Read-TimeSync { @(Get-VMIntegrationService -VMName $name | "+
+		"Where-Object { $_.Id -like '*\\%s' }) }\n", timeSyncService)
+	b.WriteString("Read-TimeSync | Enable-VMIntegrationService\n")
+	b.WriteString("$sync = @(Read-TimeSync)\n")
+	b.WriteString("if ($sync.Count -ne 1 -or -not $sync[0].Enabled) " +
+		"{ throw \"the relay VM's Time Synchronization service is not on\" }\n")
 	b.WriteString("Start-VM -Name $name\n")
 	fmt.Fprintf(&b, "'%s'\n", psDone)
 	return b.String(), v, nil

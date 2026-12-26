@@ -130,14 +130,16 @@ func (h *host) round() []Line {
 	return Lines(r)
 }
 
-// facts records the host's Windows build, the relay disk's source line,
-// the prepared layer and the Hyper-V socket services, dated.
+// facts records the host's Windows build, what doctor says of the driver, the
+// relay release it runs among it, the prepared layer and the Hyper-V socket
+// services, dated. Each build's own relay.log is in its output.
 func (h *host) facts(r *Round) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s\nread %s\nwindows: %s\n", configuration(h.c.Network),
 		time.Now().UTC().Format(time.RFC3339), windowsBuild())
-	src, err := os.ReadFile(filepath.Join(h.c.Dist, "hyperv-relay-boot.source"))
-	fmt.Fprintf(&b, "relay disk source: %s%v\n", firstLine(string(src)), errText(err))
+	doctor, err := exec.Command(h.warden, append([]string{"doctor", "--driver", "hyperv"},
+		h.networkArgs()...)...).CombinedOutput()
+	fmt.Fprintf(&b, "warden doctor --driver hyperv:%v\n%s\n", errText(err), doctor)
 	images, err := exec.Command(h.warden, "image", "list", "--driver", "hyperv").
 		CombinedOutput()
 	fmt.Fprintf(&b, "warden image list --driver hyperv:%v\n%s\n", errText(err), images)
@@ -159,13 +161,6 @@ func errText(err error) string {
 		return ""
 	}
 	return " (" + err.Error() + ")"
-}
-
-func firstLine(
-	s string,
-) string {
-	line, _, _ := strings.Cut(s, "\n")
-	return strings.TrimSpace(line)
 }
 
 // builds runs K, kept and running; B, held; A, the probe, held while the

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/buildwarden/buildwarden/driver/buildlink"
 	"github.com/buildwarden/buildwarden/driver/winguest"
@@ -28,7 +29,8 @@ func assertWellFormedXML(t *testing.T, s string) {
 }
 
 func TestStageSeedDir(t *testing.T) {
-	seedDir, err := stageSeedDir(t.TempDir(), []byte("executor"), buildlink.Default())
+	seedDir, err := stageSeedDir(t.TempDir(), []byte("executor"), buildlink.Default(),
+		hostIn(0))
 	if err != nil {
 		t.Fatalf("stageSeedDir: %v", err)
 	}
@@ -45,9 +47,39 @@ func TestStageSeedDir(t *testing.T) {
 	if got := strings.Join(names, ","); got != "warden-io.exe,warden-run.ps1" {
 		t.Errorf("build seed = %s, want warden-io.exe,warden-run.ps1", got)
 	}
+	// The shared bootstrap, whole, still runs; the clock's line comes before it,
+	// since the bootstrap opens the build's first connection.
 	ps, _ := os.ReadFile(filepath.Join(seedDir, "warden-run.ps1"))
-	if string(ps) != winguest.WardenRunPS1(buildlink.Default()) {
-		t.Error("staged warden-run.ps1 is not the shared winguest bootstrap")
+	if string(ps) != guestClockPS1(hostIn(0))+winguest.WardenRunPS1(buildlink.Default()) {
+		t.Error("staged warden-run.ps1 is not the clock's line and the shared bootstrap")
+	}
+}
+
+// hostIn is a time on a host this many seconds east of UTC.
+func hostIn(east int) time.Time {
+	return time.Date(2026, 12, 16, 12, 0, 0, 0, time.FixedZone("host", east))
+}
+
+// The guest's clock starts as the host's local time read in the guest's own
+// zone, so what is added is the guest's offset less the host's: for a guest in
+// UTC, the host's offset with its sign turned, whatever side of UTC the host is
+// on. The guest reads its own offset; only the host's is written.
+func TestGuestClockLine(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		east int
+		want string
+	}{
+		{"at UTC", 0, "(0)"},
+		{"east of UTC", 9 * 3600, "(32400)"},
+		{"west of UTC", -8 * 3600, "(-28800)"},
+		{"half an hour off", 5*3600 + 1800, "(19800)"},
+	} {
+		want := "Set-Date -Date (Get-Date).AddSeconds([TimeZoneInfo]::Local.GetUtcOffset(" +
+			"(Get-Date)).TotalSeconds - " + tc.want + ") | Out-Null\n"
+		if got := guestClockPS1(hostIn(tc.east)); got != want {
+			t.Errorf("%s: %q, want %q", tc.name, got, want)
+		}
 	}
 }
 
@@ -58,7 +90,7 @@ func TestStageSeedDirConfiguredLink(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seedDir, err := stageSeedDir(t.TempDir(), []byte("executor"), link)
+	seedDir, err := stageSeedDir(t.TempDir(), []byte("executor"), link, hostIn(3600))
 	if err != nil {
 		t.Fatalf("stageSeedDir: %v", err)
 	}
@@ -66,7 +98,8 @@ func TestStageSeedDirConfiguredLink(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(ps) != winguest.WardenRunPS1(link) {
+	// After the clock's line, which TestGuestClockLine holds.
+	if string(ps) != guestClockPS1(hostIn(3600))+winguest.WardenRunPS1(link) {
 		t.Error("staged warden-run.ps1 is not the shared bootstrap for the build's link")
 	}
 	if !strings.Contains(string(ps), "initialize --gateway=100.126.255.253 ") ||

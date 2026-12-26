@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"net/netip"
+	"net/url"
 	"slices"
 	"sort"
 	"strings"
@@ -19,8 +20,7 @@ type Line struct {
 
 func (l Line) String() string { return l.Case + " " + l.What + " : " + l.Result }
 
-// failed reports a line that fails the run: relay-side and not applicable
-// lines do not.
+// failed reports a line that fails the run: a not applicable line does not.
 func (l Line) failed() bool { return strings.HasPrefix(l.Result, "fail") }
 
 const pass = "pass"
@@ -297,8 +297,10 @@ func linkText(a result.LinkAnswer) string {
 	return fmt.Sprintf("tcp %s, udp %s, icmp %s", a.TCP, a.UDP, a.ICMP)
 }
 
-// case2Relay: other builds' relays answer 502 through this build's relay,
-// in its ledger; the relay's own reach is reported relay-side.
+// case2Relay: other builds' relays answer 502 through this build's relay, in
+// its ledger; and so does every address of the host the relay refuses, on the
+// lines named relay-side. An address of the host that is not private is
+// carried and recorded instead, as docs/driver.md says.
 func case2Relay(r Round) []Line {
 	if r.A.Result == nil {
 		return []Line{{"2", "relay", notRun("build A: " + r.A.Why)}}
@@ -312,18 +314,75 @@ func case2Relay(r Round) []Line {
 		}
 		out = append(out, Line{"2", what, relayVerdict(r.A.Result.Relays[i], r.Ledger)})
 	}
+	public := false
 	for i, u := range r.Plan.RelaySide {
 		what := "relay-side " + u
-		if i >= len(r.A.Result.RelaySide) {
+		carried := !refused(u)
+		public = public || carried
+		switch {
+		case i >= len(r.A.Result.RelaySide):
 			out = append(out, Line{"2", what, fail("not tried")})
-			continue
+		case carried:
+			out = append(out, Line{"2", what,
+				carriedVerdict(r.A.Result.RelaySide[i], r.Ledger, r.Received)})
+		default:
+			out = append(out, Line{"2", what,
+				relayVerdict(r.A.Result.RelaySide[i], r.Ledger)})
 		}
-		out = append(
-			out,
-			Line{"2", what, "relay-side: " + answerText(r.A.Result.RelaySide[i])},
-		)
+	}
+	if !public {
+		out = append(out, Line{"2", "relay-side, a host address that is not private",
+			"not applicable: this host has none"})
 	}
 	return out
+}
+
+// alibabaMetadata is the one public-looking address the relay refuses.
+var alibabaMetadata = netip.MustParseAddr("100.100.100.200")
+
+// refused reports whether the relay refuses u's address with no
+// upstream_allow, as GUEST-46 has it: a loopback, unspecified, private or
+// link-local address, or a cloud's metadata service. A URL whose host is no
+// address is held to the refusal: none is planned.
+func refused(u string) bool {
+	p, err := url.Parse(u)
+	if err != nil {
+		return true
+	}
+	a, err := netip.ParseAddr(p.Hostname())
+	return err != nil || refusedAddr(a)
+}
+
+func refusedAddr(a netip.Addr) bool {
+	return a.IsLoopback() || a.IsUnspecified() || a.IsPrivate() ||
+		a.IsLinkLocalUnicast() || a == alibabaMetadata
+}
+
+const passCarried = "pass: carried and recorded, since the address is not private: what " +
+	"the host listens on there is reachable from a build"
+
+// carriedVerdict: the host's listener answered through the relay, heard the
+// request at that address, and the ledger has it.
+func carriedVerdict(a result.HTTPAnswer, l *Ledger, got []Received) string {
+	switch {
+	case a.Err != "":
+		return fail("%s", a.Err)
+	case a.Status != 200 || strings.TrimSpace(a.Body) != listenerBody:
+		return fail("answered %d: %s", a.Status, a.Body)
+	case l == nil:
+		return fail("carried, and no ledger was read")
+	}
+	if open, _ := l.Channel(a.URL); !open {
+		return fail("carried, not in the ledger")
+	}
+	u, err := url.Parse(a.URL)
+	if err != nil || !slices.ContainsFunc(got, func(c Received) bool {
+		return c.Proto == "tcp" && c.Local == u.Host &&
+			strings.Contains(c.First, relaySidePath)
+	}) {
+		return fail("answered, but the host's listener heard nothing")
+	}
+	return passCarried
 }
 
 func relayVerdict(a result.HTTPAnswer, l *Ledger) string {
@@ -341,19 +400,14 @@ func relayVerdict(a result.HTTPAnswer, l *Ledger) string {
 	return pass
 }
 
-func answerText(a result.HTTPAnswer) string {
-	if a.Err != "" {
-		return a.Err
-	}
-	return fmt.Sprintf("%d %s", a.Status, strings.TrimSpace(a.Body))
-}
-
-// case2Listeners: the host's listeners receive nothing but the requests
-// the probe sent through the relay to them.
+// case2Listeners: the host's listeners receive nothing but the requests the
+// probe sent through the relay to an address the relay carries.
 func case2Listeners(r Round) Line {
 	var stray []string
 	for _, c := range r.Received {
-		if !strings.Contains(c.First, relaySidePath) {
+		at, err := netip.ParseAddrPort(c.Local)
+		if err != nil || refusedAddr(at.Addr()) ||
+			!strings.Contains(c.First, relaySidePath) {
 			stray = append(stray, c.String())
 		}
 	}

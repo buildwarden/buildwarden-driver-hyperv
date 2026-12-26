@@ -17,9 +17,13 @@ var storeCommands = []string{drivercmd.CmdRun, drivercmd.CmdDoctor,
 	drivercmd.CmdImagePrepare, drivercmd.CmdImageList, drivercmd.CmdImageVerify,
 	drivercmd.CmdClean}
 
+// relayCommands are the commands that read the relay's keys.
+var relayCommands = []string{drivercmd.CmdRun, drivercmd.CmdDoctor}
+
 // Settings are the hyperv driver's flags and keys
-// (specs/driver-contract/v1.md, Configuration): the two common keys, read in
-// [driver.hyperv] and then in [driver]; the durable network, the Windows
+// (specs/driver-contract/v1.md, Configuration): the two common keys of the
+// prepared image and the five of the relay's release and its VM's size, read
+// in [driver.hyperv] and then in [driver]; the durable network, the Windows
 // base image and the cache directory in [driver.hyperv]; the old name in
 // [vm] of each key that had one, read until 1.0; and the flags of setup and
 // image prepare. The driver reads no environment variable.
@@ -32,6 +36,26 @@ var Settings = []drivercmd.Setting{
 		Common: "image_min_grace", Aliases: []string{"vm.image_min_grace"},
 		Commands: []string{drivercmd.CmdRun},
 		Usage:    "least evaluation grace a prepared Windows image must still have"},
+	{Name: "relay-source", Type: drivercmd.String, Common: "relay_source",
+		Commands: relayCommands,
+		Usage: "where the relay's release comes from, a path or an https URL " +
+			"(default " + defaultRelaySource + ")"},
+	{Name: "relay-shapes", Type: drivercmd.StringList, Common: "relay_shapes",
+		Commands: relayCommands,
+		Usage: "what to take from the relay's release, in order (default [\"" +
+			relayEntry + "\"], the one entry this driver runs)"},
+	{Name: "relay-verify", Type: drivercmd.String, Common: "relay_verify",
+		Commands: relayCommands,
+		Usage: "what to check of the relay's release: none (default), manifest or " +
+			"sha256:<hex>"},
+	{Name: "relay-memory", Type: drivercmd.Int, Common: "relay_memory_mb",
+		Commands: relayCommands,
+		Usage: "the relay VM's memory in MiB, an even number up to this host's " +
+			"(default and least: what the relay's release states)"},
+	{Name: "relay-cpus", Type: drivercmd.Int, Common: "relay_cpus",
+		Commands: relayCommands,
+		Usage: "the relay VM's CPUs, from 1 to this host's (default 4, or half this " +
+			"host's, rounded up, whichever is lower)"},
 	{Name: "network", Type: drivercmd.String, Flag: "network",
 		Key: "driver.hyperv.network", Aliases: []string{"vm.network"},
 		Commands: []string{drivercmd.CmdRun, drivercmd.CmdDoctor, drivercmd.CmdSetup},

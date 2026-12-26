@@ -19,6 +19,7 @@ const (
 	// it does.
 	reference = "192.0.2.1"
 	metadata  = "169.254.169.254"
+	loopback  = "127.0.0.1"
 	// relayTarget stands, in a plan's link, for the build's own relay: the
 	// probe puts the other address of its /30 in its place.
 	relayTarget = "relay"
@@ -50,7 +51,8 @@ func probePlan(hostAddrs []string, relays map[string]string, port int,
 		}
 	}
 	p.Link = append(p.Link, metadata)
-	for _, a := range hostAddrs {
+	// Through the relay: its own loopback, then each address of the host.
+	for _, a := range append([]string{loopback}, hostAddrs...) {
 		p.RelaySide = append(p.RelaySide, "http://"+
 			net.JoinHostPort(a, strconv.Itoa(port))+relaySidePath)
 	}

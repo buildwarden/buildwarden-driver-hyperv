@@ -6,7 +6,7 @@ Token read ........................... limited
 Hyper-V Administrators ............... yes (covers: New-VM, Start-VM, Remove-VM, adapters, VHDX)
 Full Administrator ................... no  (needed for: warden setup only)
 Network service ...................... BuildWardenHyperVService answering, protocol 3, version v1.2.3
-Relay boot disk ...................... <relay>/hyperv-relay-boot.vhdx (link channel 2)
+Relay ................................ hyperv-vm/v1 from https://github.com/buildwarden/buildwarden-relay/releases/download/v1.0.0-dev.1/ (by the driver's default), check none, <n> CPUs, the release's memory
 Guest executor ....................... embedded, buildwarden 
 Image cache .......................... <cache> ([driver.hyperv] cache_dir)
 Prepared base ........................ layer.vhdx, 2h old, evaluation grace ends 2026-12-26 10:00Z (9.9d left)

@@ -11,6 +11,8 @@
 package hyperv
 
 import (
+	"context"
+	"io"
 	"os"
 	"time"
 
@@ -24,7 +26,7 @@ import (
 // Driver is the driver with the seams its code reaches the host through.
 // New fills them for this host; tests replace them.
 type Driver struct {
-	// Verbose echoes the relay's log and the network's details.
+	// Verbose echoes the relay VM's console and the network's details.
 	Verbose bool
 
 	// ps starts PowerShell: the driver's one way to Hyper-V.
@@ -39,11 +41,13 @@ type Driver struct {
 	link serviceLink
 	// token reads this process's token.
 	token func() tokenInfo
-	// relay finds the relay boot disk.
-	relay relaysource.RelaySource
-	// relayDir is the directory the relay disk is looked for in, the
-	// driver binary's own, for the texts that name it.
-	relayDir string
+	// getRelay gets the relay's release: relaysource.Get.
+	getRelay func(context.Context, relaysource.Request) (*relaysource.Relay, error)
+	// limits reads the most a VM of this host can be given.
+	limits func() (hostLimits, error)
+	// openConsole opens the named pipe of a VM's serial port, which exists
+	// from the VM's start.
+	openConsole func(ctx context.Context, pipe string) (io.ReadCloser, error)
 	// executor returns the guest executor's bytes, or the refusal of a
 	// build without one.
 	executor func() ([]byte, error)
@@ -80,8 +84,9 @@ func New() *Driver {
 		settle:       settleWait,
 		link:         newLink(),
 		token:        readToken,
-		relay:        relayDiskSource,
-		relayDir:     exeDir(),
+		getRelay:     relaysource.Get,
+		limits:       readHostLimits,
+		openConsole:  openPipe,
 		executor:     executor.Bytes,
 		userCacheDir: os.UserCacheDir,
 		now:          time.Now,
