@@ -132,10 +132,12 @@ func (d *Driver) relaySize(c relayChoice, r *relaysource.Relay) (relaysource.VMS
 	case size.MemoryMiB%2 == 0:
 		return size, nil
 	case c.memory.Set:
-		// The one above is within the host's even limit; the one below may be
-		// under the floor: the release's figure, or 1 before the relay was got.
+		// The probe refuses every odd key, before the relay is got, so the
+		// release's figure is not known here: the lower value may be under it,
+		// which the next run's refusal says, naming the figure. The one above
+		// is within the host's even limit.
 		fix := fmt.Sprintf("set it to %d or %d", size.MemoryMiB-1, size.MemoryMiB+1)
-		if size.MemoryMiB == 1 || r != nil && size.MemoryMiB == r.MemoryMiB {
+		if size.MemoryMiB == 1 { // 0 is below the least the key takes
 			fix = fmt.Sprintf("set it to %d", size.MemoryMiB+1)
 		}
 		return relaysource.VMSize{}, driver.Fixable(fix,

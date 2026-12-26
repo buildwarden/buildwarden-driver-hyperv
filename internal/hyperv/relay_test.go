@@ -149,8 +149,8 @@ func TestFetchRelay(t *testing.T) {
 // The VM's size is what the kit decides from the two keys, the release's
 // figure and this host's two limits; without a relay, a memory nobody set is
 // left open, and what is set is judged already. An odd memory is refused, a
-// release's own too, and none is rounded. No fix names a value that is itself
-// refused: this host's memory is odd, as Windows' figure often is.
+// release's own too, and none is rounded. No fix names a value over the host's
+// limit or under 1: this host's memory is odd, as Windows' figure often is.
 func TestRelaySize(t *testing.T) {
 	d := testDriver(t)
 	d.limits = func() (hostLimits, error) { return hostLimits{cpus: 8, memoryMiB: 2049}, nil }
@@ -193,9 +193,6 @@ func TestRelaySize(t *testing.T) {
 		{name: "the host's own odd figure", c: relayChoice{memory: set(2049, mem)},
 			msg: mem + ": 2049 is more than the 2048 MiB that this host has",
 			fix: "set it to 2048 or less"},
-		{name: "a release's odd figure, set", c: relayChoice{memory: set(641, mem)},
-			relay: rel(641), msg: mem + ": 641 MiB is not a multiple of 2, which Hyper-V " +
-				"needs of a VM's memory", fix: "set it to 642"},
 		{name: "the least odd", c: relayChoice{memory: set(1, mem)},
 			msg: mem + ": 1 MiB is not a multiple of 2, which Hyper-V needs of a VM's memory",
 			fix: "set it to 2"},
