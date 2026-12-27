@@ -8,6 +8,9 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"reflect"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -95,6 +98,29 @@ func TestDescribe(t *testing.T) {
 		if s.Name == "slots" || s.Flag == "slots" {
 			t.Error("the driver declares no slots")
 		}
+	}
+}
+
+// TestStatement: the describe the kit prints states the one guest, the
+// platform of the build, and the network service by its registered name, as
+// the kit accepts them. The values are written out here, so that a renamed
+// constant of the service does not change them unseen.
+func TestStatement(t *testing.T) {
+	desc, err := Command().Description()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := runtime.GOOS + "/" + runtime.GOARCH; desc.Host != want {
+		t.Errorf("host %q, want %q", desc.Host, want)
+	}
+	if want := []string{"vm:windows/amd64"}; !slices.Equal(desc.Guests, want) {
+		t.Errorf("guests %q, want %q", desc.Guests, want)
+	}
+	want := &drivercmd.External{Services: []string{"BuildWardenHyperVService"},
+		Instructions: "https://github.com/buildwarden/buildwarden-driver-hyperv/" +
+			"blob/main/docs/service.md"}
+	if !reflect.DeepEqual(desc.External, want) {
+		t.Errorf("external %+v, want %+v", desc.External, want)
 	}
 }
 

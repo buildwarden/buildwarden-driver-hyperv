@@ -3,15 +3,20 @@
   "Version": "",
   "Vendor": "buildwarden",
   "BugURL": "https://github.com/buildwarden/buildwarden-driver-hyperv/issues/new",
+  "Guests": [
+    "vm:windows/amd64"
+  ],
+  "External": {
+    "services": [
+      "BuildWardenHyperVService"
+    ],
+    "instructions": "https://github.com/buildwarden/buildwarden-driver-hyperv/blob/main/docs/service.md"
+  },
   "Capabilities": {
-    "vm": true,
     "shell": false,
     "keep": "running",
     "exited": true,
     "containerfile": "ignore",
-    "guest_os": [
-      "windows"
-    ],
     "image_os": [
       "windows"
     ],
