@@ -23,6 +23,7 @@ a named pipe. The driver is the service's client.
 | The commands | `make build` (writes `dist/warden-driver-hyperv.exe` and `dist/warden-hyperv-service.exe`, windows/amd64), `make warden` and `make conformance` (the pin's `warden.exe` and `driver-conformance.exe`, into `dist/`), `make conformance-static`, `-smoke`, `-qualification` (Windows host), `make pin-core CORE_TAG=<tag>` (the only way the pin moves), `make build-link` (the build link's native program, Windows host), `make test`, `make test-live`, `make lint`; [`Makefile`](Makefile) |
 | The driver's code | [`cmd/warden-driver-hyperv`](cmd/warden-driver-hyperv) (the entry), [`internal/hyperv`](internal/hyperv) (the commands: `command.go`, `settings.go`; the probe and doctor; run, reap and clean over one removal routine in `removal.go`; setup; image prepare), [`internal/hyperv/executor`](internal/hyperv/executor) (the guest executor, embedded under the build tag `executor`); everything that touches Windows is in `*_windows.go` |
 | The relay VM: the release, its keys, its VM's size, its console | [`docs/driver.md`](docs/driver.md), "The relay"; `internal/hyperv/relay.go` (the default release is `defaultRelaySource`, moved by an ordinary item) and `relayconsole.go`; the shape it launches, `relay-shape-hyperv-vm/v1.md` in [`buildwarden/buildwarden-specs`](https://github.com/buildwarden/buildwarden-specs) |
+| How the driver is released: tags, a release's files, a dry run | [`docs/releasing.md`](docs/releasing.md); `.github/workflows/release.yml`, whose steps common to every driver are the kit's `driver-release`. The service's release is `release-service.yml`, apart |
 | The service's code | [`internal/service/protocol`](internal/service/protocol) (the wire types, patterns and strict decoder), [`internal/service`](internal/service) (the server, the operations, the host layer), [`internal/service/client`](internal/service/client), [`internal/service/install`](internal/service/install), [`cmd/warden-hyperv-service`](cmd/warden-hyperv-service) (Windows only) |
 | The standards, until they move here: GLOBAL-, UX- and TEST- rules | [`buildwarden/buildwarden`](https://github.com/buildwarden/buildwarden), `docs/development/` |
 | The program: where it ends, the seams, the phases | `docs/program/componentization.md` in [`buildwarden/buildwarden-ai-workflow`](https://github.com/buildwarden/buildwarden-ai-workflow) |
@@ -66,9 +67,10 @@ not elevated and a member of Hyper-V Administrators, runs everything else.
   binary of another branch, clone or release is used, except the relay,
   which is the release the driver names, and
   `dist\warden.exe driver list` must show hyperv as the file in the
-  worktree's `dist`. The other exception is the service: the cases run
-  against the installed one, which is current as below. The item's design
-  gives the cases and which of them need Jeff.
+  worktree's `dist`. The other exceptions are the service, since the cases
+  run against the installed one, which is current as below, and the dry
+  run's file in "A release's file". The item's design, or its note when it
+  has none, gives the cases and which of them need Jeff.
 - **The service's sources** are the files under `cmd/warden-hyperv-service/`,
   `internal/service/` and `specs/hyperv-service/`, and the lines of
   `go.mod` that name `golang.org/x/sys` or `github.com/Microsoft/go-winio`
@@ -158,6 +160,21 @@ not elevated and a member of Hyper-V Administrators, runs everything else.
   Its evidence is under `dist\build-link-evidence\<UTC time>\` unless
   `BUILD_LINK_OUT` names a directory; it exits 0, 1 when a line fails and 2
   when it cannot start.
+- **A release's file**, a case of the round when the pull request has the
+  label `release`: the artifact `release` of the dry run at the pushed head,
+  downloaded into `dist\release` as [`docs/releasing.md`](docs/releasing.md),
+  "A dry run", says. It needs the installed service and a prepared image,
+  and no elevation:
+  - `go tool driver-release check
+    dist/release/registry-entry-hyperv-windows-amd64.json
+    dist/release/warden-driver-hyperv-windows-amd64.exe` passes and says that
+    `describe was run`.
+  - Copied alone into an empty directory outside `dist`, as
+    `warden-driver-hyperv.exe`, that file passes `make conformance-static
+    DRIVER=<it>` and `make conformance-smoke DRIVER=<it>`, one build.
+  - With that directory first on `PATH`, `dist\warden.exe driver list` shows
+    hyperv as that file and `dist\warden.exe doctor --driver hyperv` ends
+    ready.
 - A case that times the service runs
   [`tools/native/service-timing.ps1`](tools/native/service-timing.ps1),
   from the session's shell, against the installed service: one

@@ -9,11 +9,19 @@ builds run without elevation.
 It is its own program with its own version line. Its interface is protocol
 3, in [`specs/hyperv-service/v3.md`](../specs/hyperv-service/v3.md).
 
+## Get it
+
+A release of the Hyper-V driver, tagged `v*`, does not hold the service. The
+service's own [releases](https://github.com/buildwarden/buildwarden-driver-hyperv/releases)
+are tagged `service/v*`, each an archive with `warden-hyperv-service.exe`.
+Until there is one, or to build it yourself: `make service` in this
+repository, with Go, writes `dist\warden-hyperv-service.exe`. A driver works
+with any version of the service that speaks its protocol, 3.
+
 ## Install
 
 From an elevated shell (Run as administrator), with the file you downloaded
-or built (`make build` writes `dist\warden-hyperv-service.exe`; a source
-build installs exactly as a released file does):
+or built (a source build installs exactly as a released file does):
 
 ```
 warden-hyperv-service.exe install

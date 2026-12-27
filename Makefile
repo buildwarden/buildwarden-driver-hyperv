@@ -16,9 +16,11 @@ GOLANGCI_LINT ?= golangci-lint
 CORE := github.com/buildwarden/buildwarden
 MODULE := github.com/buildwarden/buildwarden-driver-hyperv
 
-# The driver's version: the commit until a driver tag line exists (--match
-# keeps the service's service/v* tags out). Empty where git gives nothing;
-# the driver then keeps its source default, dev.
+# The driver's version. A release gives it, its tag's without the v
+# (docs/releasing.md). By default it is what git says of the commit: the last
+# driver tag and the commits since, or the commit alone before the first
+# (--match keeps the service's service/v* tags out). Empty where git gives
+# nothing; the driver then keeps its source default, dev.
 VERSION ?= $(shell git describe --always --dirty --match 'v[0-9]*' 2>/dev/null)
 VERSION_FLAG = $(if $(VERSION),-ldflags "-X $(MODULE)/internal/hyperv.Version=$(VERSION)")
 

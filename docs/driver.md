@@ -18,9 +18,9 @@ The driver reads no environment variable. Everything it is told comes from
 
 | What | Where | How it gets there |
 |---|---|---|
-| `warden-driver-hyperv.exe` | on `PATH` or beside `warden.exe` | `make build` in this repository writes it to `dist\`, with the guest executor inside |
+| `warden-driver-hyperv.exe` | on `PATH` or beside `warden.exe` | a release has it ([From a release](#from-a-release)), or `make build` in this repository writes it to `dist\`; the guest executor is inside either |
 | The relay | `warden`'s cache, `%LOCALAPPDATA%\warden` | the driver downloads it at the first build; see "The relay" |
-| The Hyper-V network service | installed once, from an elevated shell: `warden-hyperv-service.exe install` | `make build` writes it to `dist\`; see [`service.md`](service.md) |
+| The Hyper-V network service | installed once, from an elevated shell: `warden-hyperv-service.exe install` | it has releases of its own, or `make build` writes it to `dist\`; see [`service.md`](service.md#get-it) |
 | A prepared Windows base image | the driver's cache | `warden image prepare --driver hyperv`, once before the first build |
 | The account | a member of Hyper-V Administrators | add it, then sign out and in again |
 
@@ -28,8 +28,9 @@ The driver reads no environment variable. Everything it is told comes from
 `describe` states its host, its guest and the network service in fields it
 does not know. `make warden` builds one at the kit pin.
 
-The driver and the service are built from one commit of this repository. The
-files `hyperv-relay-boot.vhdx`, `hyperv-relay-boot.link-channel` and
+The driver and the service are separate programs with versions of their own.
+What must match is the service's protocol, 3 for this driver, which `doctor`
+checks. The files `hyperv-relay-boot.vhdx`, `hyperv-relay-boot.link-channel` and
 `hyperv-relay-boot.source`, which an earlier version of this driver read
 beside itself, are no longer read and can be deleted.
 
@@ -41,6 +42,41 @@ guest executor`; build it with `make build`.
 `warden doctor --driver hyperv` shows every check of a build as one row each
 and ends `Not ready: <first reason>` when one blocks. It changes nothing on
 the host.
+
+### From a release
+
+A [release](https://github.com/buildwarden/buildwarden-driver-hyperv/releases)
+of the driver, tagged `v*`, has it as one file for a Windows host on x86-64,
+which needs nothing beside it but `warden`; no Go. The rest of the table above
+is still the host's: the driver's release does not hold the network service,
+whose own releases are tagged `service/v*`, and without the service installed
+no build runs ([Get it](service.md#get-it)). Take the file and its registry
+entry, which has the file's digest, in PowerShell:
+
+```powershell
+$version = 'v1.0.0-dev.1'
+$base = "https://github.com/buildwarden/buildwarden-driver-hyperv/releases/download/$version"
+curl.exe -fLO "$base/warden-driver-hyperv-windows-amd64.exe"
+curl.exe -fLO "$base/registry-entry-hyperv-windows-amd64.json"
+$sum = (Get-FileHash warden-driver-hyperv-windows-amd64.exe).Hash.ToLower()
+Select-String -SimpleMatch "sha256:$sum" registry-entry-hyperv-windows-amd64.json
+```
+
+The last line prints the entry's `location` when the file has the digest
+there, and nothing when it has not. The digest shows that the file is the one
+released, not who made it: the file has no code signature. Then save it as
+`warden-driver-hyperv.exe` beside `warden.exe`, or in a directory on `PATH`:
+
+```powershell
+Move-Item warden-driver-hyperv-windows-amd64.exe (Join-Path (Split-Path (Get-Command warden).Source) warden-driver-hyperv.exe)
+warden driver list               # hyperv: this file, not "linked", warden's old copy
+warden doctor --driver hyperv    # what the host still lacks, with the fix of each
+```
+
+`warden` also has an old copy of the Hyper-V driver compiled into it. It runs
+that copy only when it finds no `warden-driver-hyperv.exe`, and then nothing
+on this page applies to it ("Beside a warden that has its own Hyper-V
+driver").
 
 ## Commands
 
