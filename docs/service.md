@@ -67,6 +67,11 @@ What `install` does, in order, stopping at the first failure:
 The service is registered to run the copy, so the file you ran `install`
 from can be moved or deleted afterwards.
 
+Neither file is on `PATH`. PowerShell runs yours from its directory as
+`.\warden-hyperv-service.exe install`, and the copy, from any shell, as
+`& "$env:ProgramFiles\BuildWarden\warden-hyperv-service.exe" request ping`. Run
+`uninstall` with a file of your own: the copy cannot remove itself.
+
 `install`'s refusals, each with its fix:
 
 | Message | To fix |

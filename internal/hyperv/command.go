@@ -61,8 +61,7 @@ func Command() *drivercmd.Driver {
 			External: &drivercmd.External{Services: []string{protocol.ServiceName},
 				Instructions: instructions(Version)},
 			Capabilities: drivercmd.Capabilities{Keep: "running",
-				Exited: true, Containerfile: "ignore",
-				ImageOS: []string{imageOS}, DefaultImageOS: imageOS,
+				Exited: true, ImageOS: []string{imageOS}, DefaultImageOS: imageOS,
 				RelayShapes: []string{relayEntry}},
 			Settings: Settings},
 		Preflight: func(ctx context.Context, start *driver.Start) error {

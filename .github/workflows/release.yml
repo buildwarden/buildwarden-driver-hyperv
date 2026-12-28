@@ -122,7 +122,7 @@ jobs:
 
           A build also needs what the file does not hold:
 
-          - \`warden\` v0.7.0-dev.9 or later;
+          - \`warden\` v0.7.0-dev.10 or later. Its releases have no file for Windows: build it with Go, \`go install github.com/buildwarden/buildwarden/cmd/warden@v0.7.0-dev.10\`;
           - Hyper-V, and an account in Hyper-V Administrators;
           - **the Hyper-V network service**, installed once from an elevated shell. It is a program of its own, with releases of its own, tagged \`service/v*\`; until there is one, build it from this repository. [Its page]($REPO/blob/v$VERSION/docs/service.md) has both;
           - a prepared Windows image: \`warden image prepare --driver hyperv\`.
@@ -137,7 +137,7 @@ jobs:
           Select-String -SimpleMatch "sha256:\$sum" registry-entry-hyperv-windows-amd64.json
           \`\`\`
 
-          The last line prints the entry's \`location\` when the file has the digest there, and nothing when it has not. Then save the file as \`warden-driver-hyperv.exe\` beside \`warden.exe\` or in a directory on \`PATH\`. [The guide]($REPO/blob/v$VERSION/docs/driver.md#from-a-release) has the rest.
+          The last line prints the entry's \`location\` when the file has the digest there, and nothing when it has not. Then save the file as \`warden-driver-hyperv.exe\` beside \`warden.exe\` or in a directory on \`PATH\`. A build names its script: \`warden build --driver hyperv --script build.ps1\`. [The guide]($REPO/blob/v$VERSION/docs/driver.md#from-a-release) has the rest.
 
           \`registry-entry-hyperv-windows-amd64.json\` is the file's entry for a driver registry. \`third-party-licenses.txt\` has the licences of what is inside the driver.
           END

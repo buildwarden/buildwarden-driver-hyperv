@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"net"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -70,6 +71,26 @@ const (
 	// holdMinutes bounds a held build that is never released.
 	holdMinutes = 30
 )
+
+// scriptName is a build's script, in its context.
+const scriptName = "build.ps1"
+
+// buildArgs is the command line of one of the round's builds, on the durable
+// network named, or with "" on the service's NAT. warden runs the script it is
+// given and takes a directory as the context: it looks for no script there.
+func buildArgs(ctx, output, network string, more ...string) []string {
+	args := append([]string{"build", "--driver", "hyperv",
+		"--script", filepath.Join(ctx, scriptName), "-o", output}, more...)
+	return append(append(args, networkArgs(network)...), ctx)
+}
+
+// networkArgs names the durable network, when the round has one.
+func networkArgs(network string) []string {
+	if network == "" {
+		return nil
+	}
+	return []string{"--network", network}
+}
 
 // buildScript is a build's build.ps1: it fetches the probe and its plan
 // from the context, runs it, posts the result as the artifact result.json,

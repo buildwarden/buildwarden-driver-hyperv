@@ -16,7 +16,6 @@
     "shell": false,
     "keep": "running",
     "exited": true,
-    "containerfile": "ignore",
     "image_os": [
       "windows"
     ],

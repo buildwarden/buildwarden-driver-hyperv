@@ -51,7 +51,7 @@ a named pipe. The driver is the service's client.
   service by the release archive script and CI; `.github/scripts/module-check.sh`
   (in `make lint`) holds the module file: no `replace` or `exclude`, the
   core pin at a tag, and nothing `go mod tidy` would change, which keeps
-  the three `tool` lines and their checksums.
+  the four `tool` lines and their checksums.
 - A change to what a user of the driver sees updates `docs/driver.md` in
   the same change. A flag, key, message or exit code of the driver is part
   of its interface.

@@ -268,10 +268,12 @@ func TestExplicitImage(t *testing.T) {
 	}
 	caps := Command().Describe.Capabilities
 	// The guests are describe's own list, no longer a capability; the check is
-	// the same: Windows and no other.
+	// the same: Windows and no other. That no Containerfile runs here is no
+	// longer the driver's to say: the contract dropped the capability, and warden
+	// refuses one for every VM guest. The kit would still print it, were it set.
 	if !slices.Equal(Command().Describe.Guests, []string{"vm:windows/amd64"}) ||
 		!slices.Equal(caps.ImageOS, []string{"windows"}) ||
-		caps.DefaultImageOS != "windows" || caps.Containerfile != "ignore" {
+		caps.DefaultImageOS != "windows" || caps.Containerfile != "" {
 		t.Errorf("guests = %q, capabilities = %+v", Command().Describe.Guests, caps)
 	}
 }
