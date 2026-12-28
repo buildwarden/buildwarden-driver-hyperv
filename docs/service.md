@@ -9,11 +9,33 @@ builds run without elevation.
 It is its own program with its own version line. Its interface is protocol
 3, in [`specs/hyperv-service/v3.md`](../specs/hyperv-service/v3.md).
 
+## Get it
+
+A release of the Hyper-V driver, tagged `v*`, does not hold the service. The
+service's own [releases](https://github.com/buildwarden/buildwarden-driver-hyperv/releases)
+are tagged `service/v*`, each an archive with `warden-hyperv-service.exe`.
+A driver works with any version of the service that speaks its protocol, 3.
+
+Until there is one, or to build it yourself, build it from this repository's
+source at the tag of your driver's release. That needs
+[Go](https://go.dev/dl/), and neither git nor make. In PowerShell:
+
+```powershell
+$version = 'v1.0.0-dev.1'    # your driver's release
+curl.exe -fLo hyperv-source.zip "https://github.com/buildwarden/buildwarden-driver-hyperv/archive/refs/tags/$version.zip"
+Expand-Archive hyperv-source.zip hyperv-source
+cd hyperv-source\*
+go build -o dist\warden-hyperv-service.exe ./cmd/warden-hyperv-service
+```
+
+The last line writes `dist\warden-hyperv-service.exe`, the file to install. In
+a clone of this repository that line does the same, and so does `make service`
+where there is a make.
+
 ## Install
 
 From an elevated shell (Run as administrator), with the file you downloaded
-or built (`make build` writes `dist\warden-hyperv-service.exe`; a source
-build installs exactly as a released file does):
+or built (a source build installs exactly as a released file does):
 
 ```
 warden-hyperv-service.exe install
@@ -58,6 +80,11 @@ What `install` does, in order, stopping at the first failure:
 
 The service is registered to run the copy, so the file you ran `install`
 from can be moved or deleted afterwards.
+
+Neither file is on `PATH`. PowerShell runs yours from its directory as
+`.\warden-hyperv-service.exe install`, and the copy, from any shell, as
+`& "$env:ProgramFiles\BuildWarden\warden-hyperv-service.exe" request ping`. Run
+`uninstall` with a file of your own: the copy cannot remove itself.
 
 `install`'s refusals, each with its fix:
 

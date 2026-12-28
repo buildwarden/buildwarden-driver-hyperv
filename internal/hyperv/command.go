@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/netip"
 	"os"
+	"regexp"
 
 	"github.com/buildwarden/buildwarden/driver"
 	"github.com/buildwarden/buildwarden/driver/buildlink"
@@ -14,17 +15,30 @@ import (
 	"github.com/buildwarden/buildwarden-driver-hyperv/internal/service/protocol"
 )
 
-// Version is the driver's own version, set at link time by the Makefile
-// from git describe; "dev" for a build without it.
+// Version is the driver's own version, set at link time by the Makefile: a
+// release's, else what git describe says; "dev" for a build without it.
 var Version = "dev"
 
 // BugURL is where a problem with this driver is reported.
 const BugURL = "https://github.com/buildwarden/buildwarden-driver-hyperv/issues/new"
 
-// Instructions is the page describe gives for what the driver needs on the
-// host: this repository's page of the network service, whose install it says.
-const Instructions = "https://github.com/buildwarden/buildwarden-driver-hyperv/" +
-	"blob/main/docs/service.md"
+// releaseVersion is how a release's version begins: its tag's, without the v.
+// Of the other versions, git describe's have the tag's v or are a commit, and
+// dev is a word.
+var releaseVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+`)
+
+// instructions is the page describe gives for what the driver needs on the
+// host: this repository's page of the network service, whose install it says;
+// at the tag of a released version, so that it says what that driver needs
+// whatever later ones do, and on main for any other build.
+func instructions(version string) string {
+	ref := "main"
+	if releaseVersion.MatchString(version) {
+		ref = "v" + version
+	}
+	return "https://github.com/buildwarden/buildwarden-driver-hyperv/blob/" + ref +
+		"/docs/service.md"
+}
 
 // imageOS is the one guest and image system of this driver.
 const imageOS = "windows"
@@ -45,10 +59,9 @@ func Command() *drivercmd.Driver {
 			// The service by the name install registers it under, from the
 			// protocol both sides share, so that the two cannot differ.
 			External: &drivercmd.External{Services: []string{protocol.ServiceName},
-				Instructions: Instructions},
+				Instructions: instructions(Version)},
 			Capabilities: drivercmd.Capabilities{Keep: "running",
-				Exited: true, Containerfile: "ignore",
-				ImageOS: []string{imageOS}, DefaultImageOS: imageOS,
+				Exited: true, ImageOS: []string{imageOS}, DefaultImageOS: imageOS,
 				RelayShapes: []string{relayEntry}},
 			Settings: Settings},
 		Preflight: func(ctx context.Context, start *driver.Start) error {

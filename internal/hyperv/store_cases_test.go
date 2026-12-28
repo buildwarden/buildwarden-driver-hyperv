@@ -268,10 +268,12 @@ func TestExplicitImage(t *testing.T) {
 	}
 	caps := Command().Describe.Capabilities
 	// The guests are describe's own list, no longer a capability; the check is
-	// the same: Windows and no other.
+	// the same: Windows and no other. That no Containerfile runs here is no
+	// longer the driver's to say: the contract dropped the capability, and warden
+	// refuses one for every VM guest. The kit would still print it, were it set.
 	if !slices.Equal(Command().Describe.Guests, []string{"vm:windows/amd64"}) ||
 		!slices.Equal(caps.ImageOS, []string{"windows"}) ||
-		caps.DefaultImageOS != "windows" || caps.Containerfile != "ignore" {
+		caps.DefaultImageOS != "windows" || caps.Containerfile != "" {
 		t.Errorf("guests = %q, capabilities = %+v", Command().Describe.Guests, caps)
 	}
 }
@@ -296,6 +298,30 @@ func TestDescribeVersion(t *testing.T) {
 	if !strings.Contains(string(mk), `VERSION_FLAG = $(if $(VERSION),-ldflags "-X `+
 		`$(MODULE)/internal/hyperv.Version=$(VERSION)")`) {
 		t.Error("the Makefile links a version without checking it is not empty")
+	}
+}
+
+// TestInstructions: a released driver names the service's page at its own tag,
+// since a registry's entry, which holds the address, never changes. A version
+// git describe gave has no page of its own.
+func TestInstructions(t *testing.T) {
+	orig := Version
+	t.Cleanup(func() { Version = orig })
+	for version, ref := range map[string]string{
+		"1.0.0-dev.1":          "v1.0.0-dev.1",
+		"1.2.3":                "v1.2.3",
+		"dev":                  "main",
+		"1234567":              "main", // a commit of digits alone
+		"f121f1f-dirty":        "main",
+		"v1.0.0-dev.1":         "main",
+		"v1.0.0-dev.1-3-gabc1": "main",
+	} {
+		Version = version
+		want := "https://github.com/buildwarden/buildwarden-driver-hyperv/blob/" + ref +
+			"/docs/service.md"
+		if got := Command().Describe.External.Instructions; got != want {
+			t.Errorf("version %s: %s, want %s", version, got, want)
+		}
 	}
 }
 

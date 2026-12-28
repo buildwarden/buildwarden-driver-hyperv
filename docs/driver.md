@@ -4,12 +4,18 @@
 build in a Windows guest on a Windows host, behind a relay VM that is the
 build VM's only network peer. It speaks the driver contract, version 1
 (`specs/driver-contract/v1.md` in `buildwarden/buildwarden`), and `warden`
-calls it when it finds the file on `PATH` or beside itself:
+calls it when it finds the file on `PATH`, in the folder `warden driver install`
+puts drivers in, or beside itself:
 
 ```
-warden build --driver hyperv ...
+warden build --driver hyperv --script build.ps1
 warden doctor --driver hyperv
 ```
+
+A build names the script it runs, with `--script`, `WARDEN_SCRIPT` or `script` in
+`warden.toml` ([The build input](https://github.com/buildwarden/buildwarden/blob/v0.7.0-dev.10/docs/book/src/guide/configuration.md#the-build-input));
+`warden` looks for none. A Dockerfile builds only in a container, so `warden`
+refuses one here.
 
 The driver reads no environment variable. Everything it is told comes from
 `warden`'s request: flags, and keys of `warden.toml`.
@@ -18,18 +24,28 @@ The driver reads no environment variable. Everything it is told comes from
 
 | What | Where | How it gets there |
 |---|---|---|
-| `warden-driver-hyperv.exe` | on `PATH` or beside `warden.exe` | `make build` in this repository writes it to `dist\`, with the guest executor inside |
+| `warden-driver-hyperv.exe` | on `PATH` or beside `warden.exe` | a release has it ([From a release](#from-a-release)), or `make build` in a clone of this repository, with Go and make, writes it to `dist\`; the guest executor is inside either |
 | The relay | `warden`'s cache, `%LOCALAPPDATA%\warden` | the driver downloads it at the first build; see "The relay" |
-| The Hyper-V network service | installed once, from an elevated shell: `warden-hyperv-service.exe install` | `make build` writes it to `dist\`; see [`service.md`](service.md) |
+| The Hyper-V network service | installed once, from an elevated shell: `warden-hyperv-service.exe install` | it has releases of its own; until there is one, Go alone builds it: [Get it](service.md#get-it) |
 | A prepared Windows base image | the driver's cache | `warden image prepare --driver hyperv`, once before the first build |
 | The account | a member of Hyper-V Administrators | add it, then sign out and in again |
 
-`warden` must be 0.7.0-dev.9 or later: an older one refuses the driver, whose
-`describe` states its host, its guest and the network service in fields it
-does not know. `make warden` builds one at the kit pin.
+`warden` must be 0.7.0-dev.10 or later: an older one refuses the driver, whose
+`describe` leaves out a capability it requires. `warden`'s releases have no file
+for Windows. With Go, `go install
+github.com/buildwarden/buildwarden/cmd/warden@v0.7.0-dev.10` builds one into
+`%USERPROFILE%\go\bin`, which Go's installer puts on `PATH`; `make warden` in this
+repository builds one at the kit pin.
 
-The driver and the service are built from one commit of this repository. The
-files `hyperv-relay-boot.vhdx`, `hyperv-relay-boot.link-channel` and
+Where this page says "from an elevated shell", open it with Run as
+administrator. When that shell is another account's, `warden` is not on its
+`PATH`: give both by path, as `& C:\tools\warden.exe setup --driver
+C:\tools\warden-driver-hyperv.exe --network <name>`. `warden-hyperv-service.exe`
+is on no `PATH` either: [its page](service.md#install) says how to run it.
+
+The driver and the service are separate programs with versions of their own.
+What must match is the service's protocol, 3 for this driver, which `doctor`
+checks. The files `hyperv-relay-boot.vhdx`, `hyperv-relay-boot.link-channel` and
 `hyperv-relay-boot.source`, which an earlier version of this driver read
 beside itself, are no longer read and can be deleted.
 
@@ -41,6 +57,42 @@ guest executor`; build it with `make build`.
 `warden doctor --driver hyperv` shows every check of a build as one row each
 and ends `Not ready: <first reason>` when one blocks. It changes nothing on
 the host.
+
+### From a release
+
+A [release](https://github.com/buildwarden/buildwarden-driver-hyperv/releases)
+of the driver, tagged `v*`, has it as one file for a Windows host on x86-64,
+which needs nothing beside it but `warden`. The rest of the table above
+is still the host's: the driver's release does not hold the network service,
+whose own releases are tagged `service/v*`, and without the service installed
+no build runs. Until it has a release, you build it, with Go alone: [Get
+it](service.md#get-it) has the commands. Take the file and its registry
+entry, which has the file's digest, in PowerShell:
+
+```powershell
+$version = 'v1.0.0-dev.1'
+$base = "https://github.com/buildwarden/buildwarden-driver-hyperv/releases/download/$version"
+curl.exe -fLO "$base/warden-driver-hyperv-windows-amd64.exe"
+curl.exe -fLO "$base/registry-entry-hyperv-windows-amd64.json"
+$sum = (Get-FileHash warden-driver-hyperv-windows-amd64.exe).Hash.ToLower()
+Select-String -SimpleMatch "sha256:$sum" registry-entry-hyperv-windows-amd64.json
+```
+
+The last line prints the entry's `location` when the file has the digest
+there, and nothing when it has not. The digest shows that the file is the one
+released, not who made it: the file has no code signature. Then save it as
+`warden-driver-hyperv.exe` beside `warden.exe`, or in a directory on `PATH`:
+
+```powershell
+Move-Item -Force warden-driver-hyperv-windows-amd64.exe (Join-Path (Split-Path (Get-Command warden).Source) warden-driver-hyperv.exe)
+warden driver list               # hyperv: this file, not "linked", warden's old copy
+warden doctor --driver hyperv    # what the host still lacks, with the fix of each
+```
+
+`warden` also has an old copy of the Hyper-V driver compiled into it. It runs
+that copy only when it finds no `warden-driver-hyperv.exe`, and then nothing
+on this page applies to it ("Beside a warden that has its own Hyper-V
+driver").
 
 ## Commands
 
@@ -79,8 +131,11 @@ The keys that had a name under `[vm]` (`network`, `windows_image`,
 read under it until 1.0. `setup` has no `--slots`: this driver makes and uses
 no slot switch.
 
-`--image <file>` boots a prepared disk as it is: `.vhd` is generation 1 and
-`.vhdx` generation 2. A `.vhdx` cannot be made to boot generation 1.
+`--image <file>`, given with `--script`, boots a prepared disk as it is: `.vhd` is
+generation 1 and `.vhdx` generation 2. A `.vhdx` cannot be made to boot
+generation 1. `WARDEN_IMAGE` with `WARDEN_SCRIPT`, and `image` beside `script` in
+`warden.toml`, mean the same, and the driver's messages say `--image` for all
+three. `WARDEN_IMAGE` never names a relay.
 
 ## The relay
 
@@ -96,7 +151,7 @@ name another, `v1.0.0-dev.1`, which it downloads once into
 
 These keys, in `[driver.hyperv]` for this driver alone or in `[driver]` for
 every driver that reads them, choose the relay and the size of its VM
-([Configuration](https://github.com/buildwarden/buildwarden/blob/main/docs/book/src/guide/configuration.md)
+([Configuration](https://github.com/buildwarden/buildwarden/blob/v0.7.0-dev.10/docs/book/src/guide/configuration.md)
 has what each accepts):
 
 | Key | Default | Accepts |
@@ -131,7 +186,7 @@ back on before it starts, since the relay judges certificates by its clock.
 
 This release also takes `[relay] trailing_download_timeout_seconds`, how long
 the relay waits, when a build completes, for downloads still running
-([Configuration](https://github.com/buildwarden/buildwarden/blob/main/docs/book/src/guide/configuration.md#downloads-still-running-when-a-build-completes-relay-trailing_download_timeout_seconds)).
+([Configuration](https://github.com/buildwarden/buildwarden/blob/v0.7.0-dev.10/docs/book/src/guide/configuration.md#downloads-still-running-when-a-build-completes-relay-trailing_download_timeout_seconds)).
 With an older one in `relay_source`, a build that sets it stops at the claim.
 
 **`relay.log`**, in the build's output directory, is the relay VM's console,
@@ -194,6 +249,11 @@ driver found and what to do:
 | installed, not running | from an elevated shell: `Start-Service BuildWardenHyperVService` |
 | running, no answer | try again; it may be serving other builds. If it repeats with no build running, `Restart-Service BuildWardenHyperVService` and see the Application event log, source `BuildWardenHyperVService` |
 | another protocol | install the `warden-hyperv-service.exe` that matches this driver: `uninstall`, then `install` with that file |
+
+`warden` itself stops a build when the service is not installed, before the
+driver runs: `driver "hyperv": the Windows service BuildWardenHyperVService is
+not registered`, with the service's page as the fix. A build that names no
+driver passes this one over then.
 
 When the service refuses a build's network, the message is `the Hyper-V
 network service refused the network of build <id> (<code>): <its message>`
@@ -319,7 +379,7 @@ LAN or `169.254.169.254`. Each attempt is in the ledger.
   host's firewall, and the ledger records it. Bind a service that no build may
   reach to the host's loopback.
 - **`[vm] upstream_allow`** lets builds reach the private addresses it lists
-  ([Configuration](https://github.com/buildwarden/buildwarden/blob/main/docs/book/src/guide/configuration.md#private-addresses-a-build-may-reach-vm-upstream_allow)).
+  ([Configuration](https://github.com/buildwarden/buildwarden/blob/v0.7.0-dev.10/docs/book/src/guide/configuration.md#private-addresses-a-build-may-reach-vm-upstream_allow)).
   List a service's own address. The host's address on the NAT opens every
   service the host listens on there, whatever its port.
 
@@ -512,7 +572,7 @@ packaged app.
 ## Beside a warden that has its own Hyper-V driver
 
 A `warden` that carries a Hyper-V driver of its own prefers a driver file on
-`PATH` or beside it. Once `warden-driver-hyperv.exe` is there, every command
+`PATH`, one it installed or one beside it. Once `warden-driver-hyperv.exe` is there, every command
 with `--driver hyperv` goes to it. On such a host:
 
 - This driver has its own store. Images prepared before are not seen: run

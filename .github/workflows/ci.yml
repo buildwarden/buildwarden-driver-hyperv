@@ -119,9 +119,10 @@ jobs:
       - run: make build
       - run: make conformance-static
 
-  # What a release builds (release-service.yml), on every pull request: the
-  # tag check's own test, then the archive and its checksum. Nothing is
-  # published.
+  # What a release of the service builds (release-service.yml), on every pull
+  # request: the tag check's own test, then the archive and its checksum.
+  # Nothing is published. The driver's release has its own dry run
+  # (release.yml), on a pull request labelled `release`.
   release-build:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -138,10 +139,6 @@ jobs:
         working-directory: dist
       - run: unzip -l dist/warden-hyperv-service_0.0.0_windows_amd64.zip
       - run: sh .github/scripts/module-check_test.sh
-      - run: sh .github/scripts/driver-archive.sh 0.0.0
-      - run: sha256sum -c warden-driver-hyperv_0.0.0_windows_amd64.zip.sha256
-        working-directory: dist
-      - run: unzip -l dist/warden-driver-hyperv_0.0.0_windows_amd64.zip
 
   ci-ok:
     needs: [lint, test, build, conformance-static, release-build]

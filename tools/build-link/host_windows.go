@@ -138,7 +138,7 @@ func (h *host) facts(r *Round) {
 	fmt.Fprintf(&b, "%s\nread %s\nwindows: %s\n", configuration(h.c.Network),
 		time.Now().UTC().Format(time.RFC3339), windowsBuild())
 	doctor, err := exec.Command(h.warden, append([]string{"doctor", "--driver", "hyperv"},
-		h.networkArgs()...)...).CombinedOutput()
+		networkArgs(h.c.Network)...)...).CombinedOutput()
 	fmt.Fprintf(&b, "warden doctor --driver hyperv:%v\n%s\n", errText(err), doctor)
 	images, err := exec.Command(h.warden, "image", "list", "--driver", "hyperv").
 		CombinedOutput()
@@ -247,13 +247,12 @@ func (h *host) imageTry(k string) ImageTry {
 		return ImageTry{Why: "no overlay of build " + k + " under " + os.TempDir()}
 	}
 	dir := filepath.Join(h.c.Out, "I")
-	args := append([]string{"build", "--driver", "hyperv", "--image", matches[0],
-		"-o", filepath.Join(dir, "output")}, h.networkArgs()...)
 	ctx, err := h.context("I", result.Plan{Mode: result.ModeCheck}, false)
 	if err != nil {
 		return ImageTry{Why: err.Error()}
 	}
-	cmd := exec.Command(h.warden, append(args, filepath.Join(ctx, "build.ps1"))...)
+	cmd := exec.Command(h.warden, buildArgs(ctx, filepath.Join(dir, "output"), h.c.Network,
+		"--image", matches[0])...)
 	out, err := cmd.CombinedOutput()
 	h.save("I-warden.log", out)
 	t := ImageTry{Ran: true, Output: string(out)}
@@ -265,13 +264,6 @@ func (h *host) imageTry(k string) ImageTry {
 		return ImageTry{Why: err.Error()}
 	}
 	return t
-}
-
-func (h *host) networkArgs() []string {
-	if h.c.Network == "" {
-		return nil
-	}
-	return []string{"--network", h.c.Network}
 }
 
 // clean removes K and anything a failed round left.
@@ -292,7 +284,7 @@ func (h *host) context(name string, plan result.Plan, hold bool) (string, error)
 		return "", err
 	}
 	planJSON, _ := json.MarshalIndent(plan, "", "  ")
-	for f, b := range map[string][]byte{"build.ps1": []byte(buildScript(hold)),
+	for f, b := range map[string][]byte{scriptName: []byte(buildScript(hold)),
 		"build-link-probe.exe": probe, "plan.json": planJSON} {
 		if err := os.WriteFile(filepath.Join(dir, f), b, 0o644); err != nil {
 			return "", err
@@ -323,11 +315,11 @@ func (h *host) start(name string, plan result.Plan, hold, keep bool) *running {
 		return b
 	}
 	before, _ := relayAddrs()
-	args := []string{"build", "--driver", "hyperv", "-o", b.output}
+	var more []string
 	if keep {
-		args = append(args, "--keep-vms")
+		more = append(more, "--keep-vms")
 	}
-	args = append(append(args, h.networkArgs()...), filepath.Join(b.ctx, "build.ps1"))
+	args := buildArgs(b.ctx, b.output, h.c.Network, more...)
 	b.cmd = exec.Command(h.warden, args...)
 	logf, err := os.Create(filepath.Join(h.c.Out, name+"-warden.log"))
 	if err != nil {

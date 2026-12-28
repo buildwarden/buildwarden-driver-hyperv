@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"net"
+	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -31,6 +33,29 @@ func TestProbePlan(t *testing.T) {
 	}
 	if p.LinkPort != 4242 {
 		t.Errorf("the link's tries aim at %d, not the listeners' port", p.LinkPort)
+	}
+}
+
+// TestBuildArgs: a build names its script and gives its context as the
+// directory. warden refuses a file there, and finds no script by itself, so
+// without this no build of the round starts.
+func TestBuildArgs(t *testing.T) {
+	ctx := filepath.Join("r", "A", "context")
+	script := filepath.Join(ctx, "build.ps1")
+	for _, c := range []struct {
+		network string
+		more    []string
+		want    []string
+	}{
+		{"", nil, []string{"build", "--driver", "hyperv", "--script", script,
+			"-o", "out", ctx}},
+		{"buildlink", []string{"--image", "k.vhdx"}, []string{"build", "--driver",
+			"hyperv", "--script", script, "-o", "out", "--image", "k.vhdx",
+			"--network", "buildlink", ctx}},
+	} {
+		if got := buildArgs(ctx, "out", c.network, c.more...); !slices.Equal(got, c.want) {
+			t.Errorf("got %q, want %q", got, c.want)
+		}
 	}
 }
 

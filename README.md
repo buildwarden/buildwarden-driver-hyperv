@@ -8,7 +8,10 @@ What it holds:
 
 - **The driver**, `warden-driver-hyperv.exe`: a binary that speaks
   BuildWarden's driver contract, version 1. `warden` finds it beside itself
-  or on `PATH` and runs a build in a Hyper-V VM behind a relay VM.
+  or on `PATH` and runs a build in a Hyper-V VM behind a relay VM. Its
+  releases are tagged `v*`.
+  - Install it: [From a release](docs/driver.md#from-a-release); how it is
+    released: [`docs/releasing.md`](docs/releasing.md).
   - Commands, settings, messages and their fixes, what a host needs:
     [`docs/driver.md`](docs/driver.md).
 - **The Hyper-V network service**, `warden-hyperv-service.exe`: a small
@@ -30,7 +33,8 @@ The relay is not built here: the driver downloads a release of
 
 ## Building
 
-Go, at the version `go.mod` names. From any system:
+Go, at the version `go.mod` names, and make. From any system (the service
+alone needs no make: [Get it](docs/service.md#get-it)):
 
 ```
 make build        # dist/warden-driver-hyperv.exe and
