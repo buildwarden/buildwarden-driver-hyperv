@@ -174,7 +174,11 @@ not elevated and a member of Hyper-V Administrators, runs everything else.
     DRIVER=<it>` and `make conformance-smoke DRIVER=<it>`, one build.
   - With that directory first on `PATH`, `dist\warden.exe driver list` shows
     hyperv as that file and `dist\warden.exe doctor --driver hyperv` ends
-    ready.
+    `ok`.
+  - On a host with a durable network, where the service cannot make its own
+    NAT, `doctor` takes `--network <name>`, and `make conformance-smoke` takes
+    `CONFORMANCE_CONFIG=<file>`, a file that holds `[driver.hyperv]` and
+    `network = "<name>"`.
 - A case that times the service runs
   [`tools/native/service-timing.ps1`](tools/native/service-timing.ps1),
   from the session's shell, against the installed service: one

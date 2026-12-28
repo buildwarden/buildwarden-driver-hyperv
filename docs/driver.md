@@ -13,7 +13,7 @@ warden doctor --driver hyperv
 ```
 
 A build names the script it runs, with `--script`, `WARDEN_SCRIPT` or `script` in
-`warden.toml` ([The build input](https://github.com/buildwarden/buildwarden/blob/main/docs/book/src/guide/configuration.md#the-build-input));
+`warden.toml` ([The build input](https://github.com/buildwarden/buildwarden/blob/v0.7.0-dev.10/docs/book/src/guide/configuration.md#the-build-input));
 `warden` looks for none. A Dockerfile builds only in a container, so `warden`
 refuses one here.
 
@@ -24,9 +24,9 @@ The driver reads no environment variable. Everything it is told comes from
 
 | What | Where | How it gets there |
 |---|---|---|
-| `warden-driver-hyperv.exe` | on `PATH` or beside `warden.exe` | a release has it ([From a release](#from-a-release)), or `make build` in this repository writes it to `dist\`; the guest executor is inside either |
+| `warden-driver-hyperv.exe` | on `PATH` or beside `warden.exe` | a release has it ([From a release](#from-a-release)), or `make build` in a clone of this repository, with Go and make, writes it to `dist\`; the guest executor is inside either |
 | The relay | `warden`'s cache, `%LOCALAPPDATA%\warden` | the driver downloads it at the first build; see "The relay" |
-| The Hyper-V network service | installed once, from an elevated shell: `warden-hyperv-service.exe install` | it has releases of its own, or `make build` writes it to `dist\`; see [`service.md`](service.md#get-it) |
+| The Hyper-V network service | installed once, from an elevated shell: `warden-hyperv-service.exe install` | it has releases of its own; until there is one, Go alone builds it: [Get it](service.md#get-it) |
 | A prepared Windows base image | the driver's cache | `warden image prepare --driver hyperv`, once before the first build |
 | The account | a member of Hyper-V Administrators | add it, then sign out and in again |
 
@@ -65,7 +65,8 @@ of the driver, tagged `v*`, has it as one file for a Windows host on x86-64,
 which needs nothing beside it but `warden`. The rest of the table above
 is still the host's: the driver's release does not hold the network service,
 whose own releases are tagged `service/v*`, and without the service installed
-no build runs ([Get it](service.md#get-it)). Take the file and its registry
+no build runs. Until it has a release, you build it, with Go alone: [Get
+it](service.md#get-it) has the commands. Take the file and its registry
 entry, which has the file's digest, in PowerShell:
 
 ```powershell
@@ -150,7 +151,7 @@ name another, `v1.0.0-dev.1`, which it downloads once into
 
 These keys, in `[driver.hyperv]` for this driver alone or in `[driver]` for
 every driver that reads them, choose the relay and the size of its VM
-([Configuration](https://github.com/buildwarden/buildwarden/blob/main/docs/book/src/guide/configuration.md)
+([Configuration](https://github.com/buildwarden/buildwarden/blob/v0.7.0-dev.10/docs/book/src/guide/configuration.md)
 has what each accepts):
 
 | Key | Default | Accepts |
@@ -185,7 +186,7 @@ back on before it starts, since the relay judges certificates by its clock.
 
 This release also takes `[relay] trailing_download_timeout_seconds`, how long
 the relay waits, when a build completes, for downloads still running
-([Configuration](https://github.com/buildwarden/buildwarden/blob/main/docs/book/src/guide/configuration.md#downloads-still-running-when-a-build-completes-relay-trailing_download_timeout_seconds)).
+([Configuration](https://github.com/buildwarden/buildwarden/blob/v0.7.0-dev.10/docs/book/src/guide/configuration.md#downloads-still-running-when-a-build-completes-relay-trailing_download_timeout_seconds)).
 With an older one in `relay_source`, a build that sets it stops at the claim.
 
 **`relay.log`**, in the build's output directory, is the relay VM's console,
@@ -378,7 +379,7 @@ LAN or `169.254.169.254`. Each attempt is in the ledger.
   host's firewall, and the ledger records it. Bind a service that no build may
   reach to the host's loopback.
 - **`[vm] upstream_allow`** lets builds reach the private addresses it lists
-  ([Configuration](https://github.com/buildwarden/buildwarden/blob/main/docs/book/src/guide/configuration.md#private-addresses-a-build-may-reach-vm-upstream_allow)).
+  ([Configuration](https://github.com/buildwarden/buildwarden/blob/v0.7.0-dev.10/docs/book/src/guide/configuration.md#private-addresses-a-build-may-reach-vm-upstream_allow)).
   List a service's own address. The host's address on the NAT opens every
   service the host listens on there, whatever its port.
 
