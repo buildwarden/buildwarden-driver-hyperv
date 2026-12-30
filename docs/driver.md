@@ -24,7 +24,7 @@ The driver reads no environment variable. Everything it is told comes from
 
 | What | Where | How it gets there |
 |---|---|---|
-| `warden-driver-hyperv.exe` | on `PATH` or beside `warden.exe` | a release has it ([From a release](#from-a-release)), or `make build` in a clone of this repository, with Go and make, writes it to `dist\`; the guest executor is inside either |
+| `warden-driver-hyperv.exe` | among the drivers `warden` installed, on `PATH` or beside `warden.exe` | `warden driver install hyperv` ([Install the driver](#install-the-driver)), a release by hand ([From a release](#from-a-release)), or `make build` in a clone of this repository, with Go and make, writes it to `dist\`; the guest executor is inside either |
 | The relay | `warden`'s cache, `%LOCALAPPDATA%\warden` | the driver downloads it at the first build; see "The relay" |
 | The Hyper-V network service | installed once, from an elevated shell: `warden-hyperv-service.exe install` | it has releases of its own; until there is one, Go alone builds it: [Get it](service.md#get-it) |
 | A prepared Windows base image | the driver's cache | `warden image prepare --driver hyperv`, once before the first build |
@@ -58,9 +58,33 @@ guest executor`; build it with `make build`.
 and ends `Not ready: <first reason>` when one blocks. It changes nothing on
 the host.
 
+### Install the driver
+
+In PowerShell:
+
+```powershell
+$env:WARDEN_REGISTRIES = 'https://buildwarden.github.io/buildwarden-registry'
+warden driver install hyperv
+warden driver list               # hyperv: installed
+warden doctor --driver hyperv    # what the host still lacks, with the fix of each
+```
+
+The first line names [BuildWarden's driver
+registry](https://github.com/buildwarden/buildwarden/blob/main/docs/book/src/guide/configuration.md#driver-registries),
+which v0.7.0-dev.10 needs. A `warden` later than that one knows it without the line,
+and also downloads the driver by itself when a build needs it and it is not
+installed. The rest of the table above is still the host's: the network service above
+all, which no driver download holds ([Get it](service.md#get-it)).
+
+Install the driver with v0.7.0-dev.10 even if `--driver hyperv` seems to work
+without: versions up to it have an old Hyper-V driver compiled into them, which they
+run when they find no `warden-driver-hyperv.exe`. Nothing on this page applies to
+that one ([Coming from the driver inside
+`warden`](#coming-from-the-driver-inside-warden)), and a later `warden` has none.
+
 ### From a release
 
-A [release](https://github.com/buildwarden/buildwarden-driver-hyperv/releases)
+By hand: a [release](https://github.com/buildwarden/buildwarden-driver-hyperv/releases)
 of the driver, tagged `v*`, has it as one file for a Windows host on x86-64,
 which needs nothing beside it but `warden`. The rest of the table above
 is still the host's: the driver's release does not hold the network service,
@@ -81,18 +105,15 @@ Select-String -SimpleMatch "sha256:$sum" registry-entry-hyperv-windows-amd64.jso
 The last line prints the entry's `location` when the file has the digest
 there, and nothing when it has not. The digest shows that the file is the one
 released, not who made it: the file has no code signature. Then save it as
-`warden-driver-hyperv.exe` beside `warden.exe`, or in a directory on `PATH`:
+`warden-driver-hyperv.exe` beside `warden.exe`, or in a directory on `PATH`.
+`warden` looks on `PATH` first, then among the drivers it installed, then beside
+itself:
 
 ```powershell
 Move-Item -Force warden-driver-hyperv-windows-amd64.exe (Join-Path (Split-Path (Get-Command warden).Source) warden-driver-hyperv.exe)
-warden driver list               # hyperv: this file, not "linked", warden's old copy
+warden driver list               # hyperv: this file
 warden doctor --driver hyperv    # what the host still lacks, with the fix of each
 ```
-
-`warden` also has an old copy of the Hyper-V driver compiled into it. It runs
-that copy only when it finds no `warden-driver-hyperv.exe`, and then nothing
-on this page applies to it ("Beside a warden that has its own Hyper-V
-driver").
 
 ## Commands
 
@@ -106,8 +127,9 @@ driver").
 | `image verify` | checks the store's recorded layers against their files |
 | `clean` | removes what builds left; with `--cache`, the driver's cache too |
 
-`warden hyperv service ...` is `warden`'s own command and is not this
-driver's: the network service is managed only by `warden-hyperv-service.exe`.
+The network service is managed only by `warden-hyperv-service.exe`. The command
+`warden hyperv service ...`, which `warden` had up to v0.7.0-dev.10, managed
+another one ([Beside the old service](service.md#beside-the-old-service)).
 
 ## Flags and keys
 
@@ -296,9 +318,8 @@ service's NAT and a durable network's NAT: every part of the build VM's paths
 is made for its build and removed at its teardown. There is no part that
 rests on the host's or the operator's configuration, so no per-build check
 of one and no `doctor` row of one, and `doctor` needs no privilege beyond
-the Hyper-V Administrators membership every build needs. Network slots and
-an in-process network are the Hyper-V driver linked into `warden`, not this
-driver: it has neither.
+the Hyper-V Administrators membership every build needs. This driver has no
+network slots and makes no network in its own process.
 
 What the words mean here:
 
@@ -351,7 +372,7 @@ a part:
   window before another build's claim, that relay's claim listener answers
   and asks for its token. This rests on every VM on the NAT being a relay
   whose image drops new upstream flows: a VM that is not one, or a relay from
-  an older disk (the linked driver's, sharing the NAT), can answer a build
+  an older disk (an earlier Hyper-V driver's, sharing the NAT), can answer a build
   through its relay with nothing checked or refused.
 - **Hyper-V sockets** are a channel the hypervisor gives every VM, as the
   virtual Mac's platform devices are vz's; no VM setting removes them. A VM
@@ -569,32 +590,31 @@ terminal redirects under `AppData`: set `cache_dir` to a folder outside
 `AppData` and prepare again, or run from a terminal that is not started by a
 packaged app.
 
-## Beside a warden that has its own Hyper-V driver
+## Coming from the driver inside `warden`
 
-A `warden` that carries a Hyper-V driver of its own prefers a driver file on
-`PATH`, one it installed or one beside it. Once `warden-driver-hyperv.exe` is there, every command
-with `--driver hyperv` goes to it. On such a host:
+`warden` up to v0.7.0-dev.10 has an older Hyper-V driver compiled into it. Once
+`warden-driver-hyperv.exe` is installed, every command with `--driver hyperv` goes
+to that file, and a later `warden` has no other. On a host that used the older one:
 
 - This driver has its own store. Images prepared before are not seen: run
   `warden image prepare --driver hyperv` once. Two stores take twice the disk
   space and have two grace clocks; their prepares exclude each other.
 - To use the earlier store's base without a second download, register it in
   place: `warden image prepare --driver hyperv --source <path of that base>`.
-  The file stays the earlier store's, which may delete it; a build then
+  The file stays where it is, and is gone with the earlier store; a build then
   names the missing file and the fix, `warden image prepare --driver hyperv`.
+- `warden clean --cache --driver hyperv` removes this driver's cache, and then
+  `warden`'s own, which holds the earlier store.
 - This driver runs the relay release that `relay_source` names, or its own
-  default ("The relay"). It reads no relay boot disk, the one that `warden`'s
-  own driver uses among them.
+  default ("The relay"). It reads no relay boot disk.
 - `setup` makes no slot switches; ones already there are left as they are
   and named as not used.
-- `warden clean --cache --driver hyperv` removes this driver's cache, and
-  `warden` then removes its own.
 - The variables `WARDEN_HYPERV_CACHE_DIR`, `WARDEN_RELAY_BOOT_VHDX`,
   `WARDEN_HYPERV_BUILD_IMAGE`, `WARDEN_HYPERV_BUILD_GEN` and
   `WARDEN_HYPERV_BUILD_COM_PIPE` are not read by this driver.
 - The service `WardenHyperV` is not used by this driver; `doctor` shows one
-  row when it is registered. Both services can stay installed. On a host that
-  runs builds through both, run `warden setup` once and configure the durable
-  network.
-- A running build of either keeps the other's `clean --cache` from removing
-  a cache: both hold host locks of the same names.
+  row when it is registered. [Remove it](service.md#beside-the-old-service)
+  once nothing runs the older driver.
+- While builds still run through both, run `warden setup` once and configure the
+  durable network. A running build of either keeps the other's `clean --cache` from
+  removing a cache: both hold host locks of the same names.

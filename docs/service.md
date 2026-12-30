@@ -281,10 +281,26 @@ removed and percent signs replaced, so the log cannot expand it.
 
 ## Beside the old service
 
-`warden.exe` has its own, older helper: the service `WardenHyperV` on the
-pipe `\\.\pipe\warden-hyperv-svc`. This service has another name and
-another pipe, so both can be installed at once, and neither answers for
-the other. `install` and `uninstall` here never touch `WardenHyperV`.
+`warden.exe` up to v0.7.0-dev.10 has an older helper of its own: the service
+`WardenHyperV` on the pipe `\\.\pipe\warden-hyperv-svc`, which only the Hyper-V
+driver inside those versions uses. A later `warden` has neither the driver nor a
+command for the service, which no longer starts once that `warden.exe` replaces the
+old one. Remove it once nothing runs that driver, from an elevated shell: with the
+`warden.exe` that installed it, before you replace that,
+
+```
+warden hyperv service uninstall
+```
+
+or afterwards:
+
+```
+sc.exe stop WardenHyperV
+sc.exe delete WardenHyperV
+```
+
+`install` and `uninstall` here never touch it. This service has another name and
+another pipe, so both can be installed at once, and neither answers for the other.
 
 What the two share on one machine:
 

@@ -7,10 +7,10 @@ components that meet only at written seams.
 What it holds:
 
 - **The driver**, `warden-driver-hyperv.exe`: a binary that speaks
-  BuildWarden's driver contract, version 1. `warden` finds it beside itself
-  or on `PATH` and runs a build in a Hyper-V VM behind a relay VM. Its
-  releases are tagged `v*`.
-  - Install it: [From a release](docs/driver.md#from-a-release); how it is
+  BuildWarden's driver contract, version 1. `warden` finds it on `PATH`, among
+  the drivers it installed or beside itself, and runs a build in a Hyper-V VM
+  behind a relay VM. Its releases are tagged `v*`.
+  - Install it: [Install the driver](docs/driver.md#install-the-driver); how it is
     released: [`docs/releasing.md`](docs/releasing.md).
   - Commands, settings, messages and their fixes, what a host needs:
     [`docs/driver.md`](docs/driver.md).
