@@ -21,6 +21,17 @@ The network service is released apart, by its own tags `service/vX.Y.Z` and
 [`release-service.yml`](../.github/workflows/release-service.yml), as an
 archive. A tag of one releases nothing of the other.
 
+Tag a commit of `program/componentization` whose `ci` passed, and push the tag
+alone. Look first: the workflow checks the tag's form, and neither its branch nor
+that `ci` passed. It publishes `service/vX.Y.Z` and nothing else, so a service's
+`-dev` or `-rc` tag makes no release. Only an admin of the organization can push
+`service/vX.Y.Z`, and nobody can move it, by the two rules above. Its steps but
+the publishing run on every pull request, as the job `release-build` of `ci`.
+
+When a driver's release sends its reader to a new version of the service
+([Get it](service.md#get-it), and the notes in `release.yml`), tag the service
+first, and the driver once that release is published.
+
 ## What a release holds
 
 | File | What |
@@ -47,8 +58,8 @@ by a new version.
 Tag a commit of the branch whose `ci` passed, and push the tag, alone:
 
 ```sh
-git tag v1.0.0-dev.1 <commit>
-git push origin v1.0.0-dev.1
+git tag v1.0.0-dev.2 <commit>
+git push origin v1.0.0-dev.2
 ```
 
 ## A dry run

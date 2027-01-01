@@ -84,10 +84,12 @@ not elevated and a member of Hyper-V Administrators, runs everything else.
   `.dev\hyperv-service-installed` in the loop's checkout: the commit the
   installed service was built at and the SHA-256 that `install` printed.
   The binary cannot say it: a build in a worktree under the loop's checkout
-  stamps the loop's commit as `vcs.revision`, and the service's version is
-  `dev`. Whoever installs it writes the line after `install` succeeds,
-  from the loop checkout's root, where the path is relative, with the
-  directory it was built in (the machine's clone,
+  stamps the loop's commit as `vcs.revision`, and that build's version is
+  `dev`. For a released service, whose version is not `dev`, the commit is
+  its tag's, `git rev-parse 'service/v<version>^{commit}'`. Whoever installs
+  it writes the line after `install` succeeds, from the loop checkout's
+  root, where the path is relative; for a build, with the directory it was
+  built in (the machine's clone,
   `.dev\checkouts\buildwarden\buildwarden-driver-hyperv`, or the item's
   worktree, `.scratch\buildwarden\buildwarden-driver-hyperv\<item>`):
   `"$(git -C <that directory> rev-parse HEAD) <sha256>" | Set-Content
