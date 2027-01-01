@@ -138,6 +138,16 @@ jobs:
       - run: sha256sum -c warden-hyperv-service_0.0.0_windows_amd64.zip.sha256
         working-directory: dist
       - run: unzip -l dist/warden-hyperv-service_0.0.0_windows_amd64.zip
+      # docs/service.md, "Get it", on this archive: the line that compares it with
+      # its checksum finds it, and the unpacked program is where the page says.
+      - shell: pwsh
+        working-directory: dist
+        run: |
+          $zip = 'warden-hyperv-service_0.0.0_windows_amd64.zip'
+          $sum = (Get-FileHash $zip).Hash.ToLower()
+          if (-not (Select-String -SimpleMatch "$sum  $zip" "$zip.sha256")) { exit 1 }
+          Expand-Archive $zip warden-hyperv-service
+          Get-FileHash warden-hyperv-service/warden-hyperv-service.exe -ErrorAction Stop
       - run: sh .github/scripts/module-check_test.sh
 
   ci-ok:

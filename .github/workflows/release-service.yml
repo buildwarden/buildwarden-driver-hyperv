@@ -35,7 +35,10 @@ jobs:
       - id: tag
         env:
           TAG: ${{ github.ref_name }}
-        run: echo "version=$(sh .github/scripts/release-tag.sh "$TAG")" >> "$GITHUB_OUTPUT"
+        # Two commands: echo's own exit would hide the script's refusal.
+        run: |
+          version=$(sh .github/scripts/release-tag.sh "$TAG")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
