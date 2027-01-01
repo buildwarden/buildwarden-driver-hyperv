@@ -34,7 +34,7 @@ The relay is not built here: the driver downloads a release of
 ## Building
 
 Go, at the version `go.mod` names, and make. From any system (the service
-alone needs no make: [Get it](docs/service.md#get-it)):
+alone needs no make: [Build it yourself](docs/service.md#build-it-yourself)):
 
 ```
 make build        # dist/warden-driver-hyperv.exe and

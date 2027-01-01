@@ -122,9 +122,9 @@ jobs:
 
           A build also needs what the file does not hold:
 
-          - \`warden\` v0.7.0-dev.10 or later. Its releases have no file for Windows: build it with Go, \`go install github.com/buildwarden/buildwarden/cmd/warden@v0.7.0-dev.10\`;
+          - \`warden\` v0.7.0-dev.11 or later, the first with a file for Windows: \`buildwarden_0.7.0-dev.11_windows_amd64.zip\`, in [its release](https://github.com/buildwarden/buildwarden/releases/tag/v0.7.0-dev.11). [The guide]($REPO/blob/v$VERSION/docs/driver.md#get-warden) has the commands;
           - Hyper-V, and an account in Hyper-V Administrators;
-          - **the Hyper-V network service**, installed once from an elevated shell. It is a program of its own, with releases of its own, tagged \`service/v*\`; until there is one, build it from this tag's source with Go alone. [Its page]($REPO/blob/v$VERSION/docs/service.md#get-it) has the commands;
+          - **the Hyper-V network service**, installed once from an elevated shell. It is a program of its own, with releases of its own: \`warden-hyperv-service_0.1.0_windows_amd64.zip\`, in [\`service/v0.1.0\`]($REPO/releases/tag/service/v0.1.0). [Its page]($REPO/blob/v$VERSION/docs/service.md#get-it) has the commands;
           - a prepared Windows image: \`warden image prepare --driver hyperv\`.
 
           The driver downloads the relay at the first build. To install the driver, in PowerShell:

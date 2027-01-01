@@ -16,12 +16,41 @@ service's own [releases](https://github.com/buildwarden/buildwarden-driver-hyper
 are tagged `service/v*`, each an archive with `warden-hyperv-service.exe`.
 A driver works with any version of the service that speaks its protocol, 3.
 
-Until there is one, or to build it yourself, build it from this repository's
-source at the tag of your driver's release. That needs
-[Go](https://go.dev/dl/), and neither git nor make. In PowerShell:
+Download the archive and its checksum, and compare the two before you open the
+archive. In PowerShell:
 
 ```powershell
-$version = 'v1.0.0-dev.1'    # your driver's release
+$version = '0.1.0'
+$base = "https://github.com/buildwarden/buildwarden-driver-hyperv/releases/download/service/v$version"
+$zip = "warden-hyperv-service_${version}_windows_amd64.zip"
+curl.exe -fLO "$base/$zip"
+curl.exe -fLO "$base/$zip.sha256"
+$sum = (Get-FileHash $zip).Hash.ToLower()
+Select-String -SimpleMatch "$sum  $zip" "$zip.sha256"
+```
+
+The last line prints the archive's line of the `.sha256` when the archive has the
+digest there, and nothing when it has not: then do not open it. The digest shows
+that the archive is the one released, not who made it ("A release", below). Then
+unpack it:
+
+```powershell
+Expand-Archive $zip warden-hyperv-service
+cd warden-hyperv-service
+(Get-FileHash warden-hyperv-service.exe).Hash.ToLower()
+```
+
+`warden-hyperv-service.exe` there is the file to install. The last line prints its
+SHA-256, which `install` prints too.
+
+### Build it yourself
+
+This needs [Go](https://go.dev/dl/), and neither git nor make. It builds the
+service from this repository's source, at the tag of your driver's release. In
+PowerShell:
+
+```powershell
+$version = 'v1.0.0-dev.2'    # your driver's release
 curl.exe -fLo hyperv-source.zip "https://github.com/buildwarden/buildwarden-driver-hyperv/archive/refs/tags/$version.zip"
 Expand-Archive hyperv-source.zip hyperv-source
 cd hyperv-source\*
@@ -65,7 +94,8 @@ What `install` does, in order, stopping at the first failure:
    whatever is at that path, with no service registered, is removed first,
    and a link there is removed and never written through. The copy's
    SHA-256 must equal the running file's, and is printed, so you can
-   compare it with a release's `.sha256`.
+   compare it with what `Get-FileHash` says of the file you unpacked. A
+   release's `.sha256` is the archive's digest, which is another.
 4. It reads back the owner and the access list of the directory again and
    of the copy. Unless only LocalSystem, Administrators and TrustedInstaller
    can write, delete or change them, and neither is a link, it removes its
@@ -353,5 +383,5 @@ A release is a GitHub release named for its tag, `service/v<version>`,
 with `warden-hyperv-service_<version>_windows_amd64.zip` (the binary,
 `LICENSE` and this page) and its `.sha256`. It is windows/amd64 only. It
 has no code signature and no attestation: the checksum tells you which
-file you have, and is not a statement about who made it. A file you built
+archive you have, and is not a statement about who made it. A file you built
 or patched yourself is installed and used in exactly the same way.
