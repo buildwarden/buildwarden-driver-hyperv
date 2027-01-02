@@ -9,7 +9,8 @@ name: release-service
 # It publishes a GitHub release named for the tag with the archive and its
 # checksum (.github/scripts/release-archive.sh). There is no code signature
 # and no attestation: the checksum is information about the archive, not a
-# trust root. Only this workflow's one job may write a release.
+# trust root. Only this workflow's one job may write a release. No cache is
+# restored, so nothing a pull request or a trunk's run wrote is in a release.
 
 on:
   push:
@@ -42,6 +43,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
       - env:
           VERSION: ${{ steps.tag.outputs.version }}
         run: sh .github/scripts/release-archive.sh "$VERSION"
