@@ -31,9 +31,8 @@ a named pipe. The driver is the service's client.
 
 ## Working here
 
-- `program/componentization` is the program trunk. It moves only by merged
-  pull requests: no agent pushes to it, force-pushes it or deletes it, and
-  the same holds for `main`. No agent creates a tag.
+- `main` is the trunk. It moves only by merged pull requests: no agent pushes
+  to it, force-pushes it or deletes it. No agent creates a tag.
 - Before pushing: `make lint`, `GOOS=windows make lint` and `make test`.
   Only a Windows binary is built, but the code without a build tag is
   linted and tested on every system, against an in-memory host; everything
@@ -78,8 +77,7 @@ not elevated and a member of Hyper-V Administrators, runs everything else.
   `git diff --quiet <a> <b> -- cmd/warden-hyperv-service internal/service
   specs/hyperv-service` exits 0 and `git diff <a> <b> -- go.mod` changes
   none of those lines. The change touches the service when they differ
-  between `git merge-base origin/program/componentization <head>` and the
-  head.
+  between `git merge-base origin/main <head>` and the head.
 - **The record.** The machine keeps one line, `<commit> <sha256>`, in
   `.dev\hyperv-service-installed` in the loop's checkout: the commit the
   installed service was built at and the SHA-256 that `install` printed.
@@ -107,16 +105,16 @@ not elevated and a member of Hyper-V Administrators, runs everything else.
   "$env:ProgramFiles\BuildWarden\warden-hyperv-service.exe"`. The service
   is current when its sources at the record's commit are the same as at
   the head, for a change that touches the service, and otherwise as at
-  `origin/program/componentization`. For a change that touches the
+  `origin/main`. For a change that touches the
   service, a check that fails after Jeff's install from the head is the
   round's fail, with what it found: the head's service does not run. For
   one that does not, a check that fails, absent, stopped, unreadable or
   not current, gives the step back, changing nothing, with the reason
   `attended: the Hyper-V service is <what the check found; when not
   current, the record's commit and the last commit to its sources on the
-  trunk, git log -1 --format=%h origin/program/componentization -- <the
+  trunk, git log -1 --format=%h origin/main -- <the
   paths>>; Jeff, elevated, in the machine's clone at
-  origin/program/componentization after make build, runs
+  origin/main after make build, runs
   dist\warden-hyperv-service.exe uninstall; dist\warden-hyperv-service.exe
   install; and records it with the clone's commit (AGENTS.md, "How
   windows-hyperv validates")`.

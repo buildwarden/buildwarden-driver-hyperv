@@ -5,7 +5,7 @@ Push one tag at a time:
 
 | Tag | On | Published as | Who can push it |
 |---|---|---|---|
-| `vX.Y.Z-dev.N`, `vX.Y.Z-rc.N`, N from 1 | `program/componentization` | a GitHub pre-release, never marked latest | anyone with write access to this repository |
+| `vX.Y.Z-dev.N`, `vX.Y.Z-rc.N`, N from 1 | `main` | a GitHub pre-release, never marked latest | anyone with write access to this repository |
 | `vX.Y.Z` | `main` | a release | only an admin of the organization, by the repository's rule `release tags reserved` |
 
 A second rule, `tags immutable`, lets nobody move or delete a tag.
@@ -21,7 +21,7 @@ The network service is released apart, by its own tags `service/vX.Y.Z` and
 [`release-service.yml`](../.github/workflows/release-service.yml), as an
 archive. A tag of one releases nothing of the other.
 
-Tag a commit of `program/componentization` whose `ci` passed, and push the tag
+Tag a commit of `main` whose `ci` passed, and push the tag
 alone. Look first: the workflow checks the tag's form, and neither its branch nor
 that `ci` passed. It publishes `service/vX.Y.Z` and nothing else, so a service's
 `-dev` or `-rc` tag makes no release. Only an admin of the organization can push
@@ -55,11 +55,12 @@ by a new version.
 
 ## Tagging
 
-Tag a commit of the branch whose `ci` passed, and push the tag, alone:
+Tag a commit of `main` whose `ci` passed, with an annotated tag, and push the tag,
+alone:
 
 ```sh
-git tag v1.0.0-dev.2 <commit>
-git push origin v1.0.0-dev.2
+git tag -a -m <tag> <tag> <commit>
+git push origin <tag>
 ```
 
 ## A dry run

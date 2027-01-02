@@ -54,8 +54,7 @@ make conformance-smoke          # one build
 make conformance-qualification  # every case, both tiers
 ```
 
-Work lands on the program trunk, `program/componentization`, by merged pull
-requests only, and reaches `main` in the program's landing merge.
+Work lands on `main`, by merged pull requests only.
 
 ## License
 

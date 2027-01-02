@@ -3,9 +3,9 @@ name: release
 # A release of the driver (docs/releasing.md): a pushed tag v* builds the
 # driver's file on Windows, runs the driver contract's static checks on that
 # exact file, makes its registry entry from the file's own describe, and
-# publishes it. vX.Y.Z-dev.N and vX.Y.Z-rc.N, on program/componentization, are
-# pre-releases; vX.Y.Z, on main, is a release; any other tag v* fails before
-# anything is built. Anyone with write access can push a pre-release's tag, and
+# publishes it. vX.Y.Z-dev.N and vX.Y.Z-rc.N are pre-releases and vX.Y.Z is a
+# release, all of a commit on main; any other tag v* fails before anything is
+# built. Anyone with write access can push a pre-release's tag, and
 # so publish one; the repository's tag rules reserve vX.Y.Z. The network
 # service's tags, service/v*, are release-service.yml's: v* does not match them.
 #
