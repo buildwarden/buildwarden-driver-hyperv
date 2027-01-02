@@ -1,45 +1,160 @@
 name: ci
 
-# The repository's CI. ci-ok is the one check its rulesets require: it passes
-# only when every job it needs passed or was skipped. Until the repository has
-# a go.mod (its phase has not started), the go job passes without building.
+# ci-ok is the one check this repository's rulesets require: it passes when
+# every other job succeeded or was skipped.
+#
+# Hardening: a read-only token and no secret; no pull_request_target; every
+# checkout without persisted credentials; every action pinned by full commit
+# SHA, its version in a comment; a timeout on every job; one run per pull
+# request.
+
 on:
-  push:
-    branches: [main, 'program/**']
   pull_request:
+    branches: [main, 'program/**']
+  push:
     branches: [main, 'program/**']
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  go:
-    runs-on: ubuntu-latest
+  # make lint for Linux and for Windows: the Windows files are vetted and
+  # linted from Linux, as the loop's platform gate does.
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - id: mod
-        run: |
-          if [ -f go.mod ]; then
-            echo "present=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "present=false" >> "$GITHUB_OUTPUT"
-            echo "no go.mod yet: nothing to vet or test"
-          fi
-      - if: steps.mod.outputs.present == 'true'
-        uses: actions/setup-go@v5
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod # golangci-lint reads this toolchain's export data
+      - run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
+      - run: make lint
+      - run: make lint
+        env:
+          GOOS: windows
+
+  # Linux runs the tests of the untagged code, against the in-memory host.
+  # Windows runs those and the Windows tests: the pipe, its descriptor, the
+  # client's checks, PowerShell's passing of values, install's check of a
+  # directory and the commands. The runner has no Hyper-V.
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - if: steps.mod.outputs.present == 'true'
-        run: go vet ./...
-      - if: steps.mod.outputs.present == 'true'
-        run: go test ./...
+      - run: make test
+
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: make build
+      - run: dist\warden-hyperv-service.exe version
+      - run: dist\warden-driver-hyperv.exe describe
+      - run: go version -m internal\hyperv\executor\warden-io-windows-amd64.exe
+      - run: go version -m dist\warden-hyperv-service.exe
+      - run: go test -tags executor ./internal/hyperv/executor
+      - name: the embedded executor is built from the pinned core
+        shell: bash
+        run: |
+          core=github.com/buildwarden/buildwarden
+          want=$(go list -m -f '{{.Version}}' "$core")
+          got=$(go version -m internal/hyperv/executor/warden-io-windows-amd64.exe |
+            awk -v m="$core" '($1 == "mod" || $1 == "dep") && $2 == m { print $3 }')
+          echo "pinned $want, embedded $got"
+          test -n "$want" && test "$got" = "$want"
+      - name: describe names a version
+        shell: bash
+        run: dist/warden-driver-hyperv.exe describe | jq -e '.version != ""'
+      - run: make warden
+      - name: the pinned warden finds the driver beside it
+        shell: bash
+        run: |
+          dist/warden.exe driver list --json | tee list.json
+          jq -e '[.. | strings | select(test("warden-driver-hyperv\\.exe$"))] | length > 0' list.json
+      # A hosted runner has no network service, so doctor is blocked and its
+      # exit code is not read. The Guest executor row is one only the driver
+      # prints: warden accepted the driver's describe and called it.
+      - name: doctor through the pinned warden
+        shell: bash
+        run: |
+          pin=$(go list -m -f '{{.Version}}' github.com/buildwarden/buildwarden)
+          dist/warden.exe doctor --driver hyperv | tee doctor.txt || true
+          grep -F "embedded, buildwarden $pin" doctor.txt | grep -q '^Guest executor '
+
+  # The driver contract's static tier, from the pinned core's suite, against
+  # the driver this change builds.
+  conformance-static:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: make build
+      - run: make conformance-static
+
+  # What a release of the service builds (release-service.yml), on every pull
+  # request: the tag check's own test, then the archive and its checksum.
+  # Nothing is published. The driver's release has its own dry run
+  # (release.yml), on a pull request labelled `release`.
+  release-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: sh .github/scripts/release-tag_test.sh
+      - run: sh .github/scripts/release-archive.sh 0.0.0
+      - run: sha256sum -c warden-hyperv-service_0.0.0_windows_amd64.zip.sha256
+        working-directory: dist
+      - run: unzip -l dist/warden-hyperv-service_0.0.0_windows_amd64.zip
+      # docs/service.md, "Get it", on this archive: the line that compares it with
+      # its checksum finds it, and the unpacked program is where the page says.
+      - shell: pwsh
+        working-directory: dist
+        run: |
+          $zip = 'warden-hyperv-service_0.0.0_windows_amd64.zip'
+          $sum = (Get-FileHash $zip).Hash.ToLower()
+          if (-not (Select-String -SimpleMatch "$sum  $zip" "$zip.sha256")) { exit 1 }
+          Expand-Archive $zip warden-hyperv-service
+          Get-FileHash warden-hyperv-service/warden-hyperv-service.exe -ErrorAction Stop
+      - run: sh .github/scripts/module-check_test.sh
 
   ci-ok:
-    needs: [go]
+    needs: [lint, test, build, conformance-static, release-build]
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
       - env:
           NEEDS: ${{ toJSON(needs) }}

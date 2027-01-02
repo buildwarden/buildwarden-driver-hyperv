@@ -1,0 +1,38 @@
+name: runner-facts
+
+# Records what a hosted windows-2025 runner has of Hyper-V. It reads and
+# prints; it always exits 0 and no check depends on it. It runs on demand,
+# and on a pull request that changes this file.
+#
+# Hardening: a read-only token and no secret; no pull_request_target; no
+# checkout; a timeout.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: [.github/workflows/runner-facts.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  hyperv:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - name: what the runner has of Hyper-V
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          'Hyper-V feature:'
+          try { Get-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V-All |
+              Format-List FeatureName, State } catch { "  $_" }
+          try { Get-WindowsFeature -Name Hyper-V, Hyper-V-PowerShell |
+              Format-Table Name, InstallState } catch { "  $_" }
+          'sc.exe query vmms:'
+          sc.exe query vmms
+          'Get-ComputerInfo, virtualization:'
+          try { Get-ComputerInfo -Property 'HyperV*' | Format-List } catch { "  $_" }
+          'Get-VMHost:'
+          try { Get-VMHost | Format-List } catch { "  $_" }
+          exit 0
